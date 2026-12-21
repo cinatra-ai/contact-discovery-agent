@@ -83,7 +83,8 @@ test("(19) the run ends in plain language, never in the envelope", () => {
   assert.ok(summary, "the run has no closing statement");
   assert.equal(summary.component_type, "OutputMessageNode");
   assert.ok(oas.nodes.some((n) => n.$component_ref === "discovery_summary"), "the closing statement is not a step of the flow");
-  assert.ok(hasEdge("discover", "discovery_summary"), "the run's last step does not pass the closing statement");
+  assert.ok(hasEdge("discover", "save_contact_pointers"), "the discovery step does not pass the pointer save");
+  assert.ok(hasEdge("save_contact_pointers", "discovery_summary"), "the pointer save does not pass the closing statement");
   assert.ok(hasEdge("discovery_summary", "end"), "the closing statement does not lead to the end");
   assert.ok(!hasEdge("discover", "end"), "the run still jumps straight to its end");
   assert.deepEqual(

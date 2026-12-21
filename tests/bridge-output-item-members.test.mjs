@@ -64,7 +64,8 @@ test("no array output of this flow is left free-form", () => {
     }
     if (!value || typeof value !== "object") return;
     if (typeof value.title === "string" && value.type === "array") {
-      const items = value.json_schema?.items;
+      // Either spelling the runtime reads: `items` or `json_schema.items`.
+      const items = value.items ?? value.json_schema?.items;
       const declared =
         items &&
         (items.type !== "object" || Object.keys(items.properties ?? {}).length > 0);
