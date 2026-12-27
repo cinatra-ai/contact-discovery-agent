@@ -65,25 +65,15 @@ test("the manifest claims a gate only when the flow has one", () => {
   if (claimed) assert.equal(real, true);
 });
 
-// ---------------------------------------------------------------------------
-// 6e — the non-producers declare nothing. This agent's terminal outputs are
-// contact ids, a provider hit count, a web-fallback flag and a failures list, none of them an artifact-class work product, so there is no
-// produces entry, no binding and no artifact dependency to carry. A value that
-// grows past the document floor lands as structured data by the default road,
-// which needs no declaration of its own — the floor decides it, never the
-// meaning. The fixture states the absence so a later wave cannot add a
-// declaration here without saying why.
-// ---------------------------------------------------------------------------
-
-test("6e — nothing declared: no produces entry, on the manifest or its mirror", () => {
-  assert.equal(cinatra.produces, undefined);
-  assert.equal(oas.metadata?.cinatra?.produces, undefined);
-});
-
-test("6e — nothing bound: no end-node output carries an artifact block", () => {
+test("the run files contact items before review and returns plain outputs", () => {
+  assert.equal(cinatra.hasApprovalGates, true);
+  assert.deepEqual(cinatra.produces, [
+    { extension: "@cinatra-ai/crm-artifacts", objectTypeId: "@cinatra-ai/crm-artifacts:contact" },
+  ]);
+  assert.deepEqual(artifactDependencies, [{
+    packageName: "@cinatra-ai/crm-artifacts", kind: "artifact", edgeType: "runtime",
+    requirement: "required", versionConstraint: { kind: "semver-range", range: "^0.1.0" },
+  }]);
+  assert.equal(cinatra.dependencies.find(d => d.packageName === "@cinatra-ai/crm-connector").versionConstraint.range, "^0.1.7");
   assert.deepEqual(bindings, []);
-});
-
-test("6e — no artifact dependency edge", () => {
-  assert.deepEqual(artifactDependencies, []);
 });

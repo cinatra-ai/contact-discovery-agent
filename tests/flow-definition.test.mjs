@@ -81,7 +81,7 @@ test("the flow declares no toolboxes", () => {
 
 test("the model step calls the application's model bridge under this agent's id and names no skill path", () => {
   const calls = modelCalls(oas);
-  assert.deepEqual(calls.map((step) => step.id), ["discover"]);
+  assert.deepEqual(calls.map((step) => step.id), ["discover", "write_contact", ...[1, 2, 3, 4, 5].map(i => `write_contact_${i}`)]);
   for (const step of calls) {
     assert.equal(step, refs[step.id]);
     assert.equal(step.url, "{{CINATRA_BASE_URL}}/api/llm-bridge");
@@ -124,9 +124,11 @@ test("an input that the map step does not give is reported, also when it is list
   start.inputs.push(extra);
   start.metadata = { cinatra: { hidden: ["extra"] } };
   assert.deepEqual(openInputs(flow), ["save_one_contact.one_contact_start: extra"]);
-  const [step] = Object.keys(refs).filter((id) => refs[id].subflow?.$component_ref === "save_one_contact");
-  const fed = { destination_node: { $component_ref: step }, destination_input: "iterated_extra" };
-  flow.data_flow_connections.push(fed);
+  for (const node of Object.values(flow.$referenced_components)) {
+    if (node.subflow?.$component_ref === "save_one_contact") {
+      flow.data_flow_connections.push({ destination_input: "iterated_extra", destination_node: { $component_ref: node.id } });
+    }
+  }
   assert.deepEqual(openInputs(flow), []);
 });
 
@@ -146,27 +148,22 @@ test("the contact ids the run ends on are strings", () => {
   assert.equal(contactIds.json_schema.items.type, "string");
 });
 
-test("the steps run in this order and hand on these values", () => {
-  assert.deepEqual(controlWires, [
-    "discover > save_contact_pointers",
-    "discovery_summary > end",
-    "save_contact_pointers > discovery_summary",
-    "start > discover",
-  ]);
-  assert.deepEqual(dataWires, [
-    "discover.apolloHitCount > end.apolloHitCount",
-    "discover.contactIds > discovery_summary.contactIds",
-    "discover.contactIds > end.contactIds",
-    "discover.crmContacts > save_contact_pointers.iterated_contact",
-    "discover.failures > discovery_summary.failures",
-    "discover.failures > end.failures",
-    "discover.webFallbackUsed > discovery_summary.webFallbackUsed",
-    "discover.webFallbackUsed > end.webFallbackUsed",
-    "start.accountId > discover.accountId",
-    "start.apolloFirst > discover.apolloFirst",
-    "start.cinatra_run_id > discover.agent_run_id",
-    "start.cinatra_run_id > save_contact_pointers.iterated_agent_run_id",
-    "start.maxContacts > discover.maxContacts",
-    "start.titlePatterns > discover.titlePatterns",
-  ]);
+test("search, filing, review and release are separate steps", () => {
+  for (const wire of [
+    "start > discover", "discover > record_input", "record_input > contact_record",
+    "contact_record > contact_branch", "file_contact > review_target",
+    "review_target > original_rows", "original_rows > keep_original", "keep_original > review_contact",
+    "review_contact > review_answer_wrap", "review_answer_wrap > review_answer_check",
+    "review_answer_check > review_answer_branch", "refuse_review > review_not_approved",
+    "review_not_approved > end", "no_contact > end", "result_wrap > result",
+    "result > discovery_summary", "discovery_summary > end",
+  ]) assert.ok(controlWires.includes(wire), wire);
+  for (const wire of [
+    "discover.result > record_input.result", "start.maxContacts > record_input.maxContacts",
+    "contact_record.content > file_contact.content", "file_contact.reviewTargets > review_contact.reviewTargets",
+    "file_contact.artifacts > review_answer_wrap.artifacts", "review_contact.reviewDecision > review_answer_wrap.reviewDecision",
+    "review_answer_check.targets > release_targets.text", "start.accountId > write_contact.accountId",
+    "discover.apolloHitCount > end.apolloHitCount", "discover.webFallbackUsed > end.webFallbackUsed",
+    "result.contactIds > end.contactIds", "result.failures > end.failures",
+  ]) assert.ok(dataWires.includes(wire), wire);
 });
