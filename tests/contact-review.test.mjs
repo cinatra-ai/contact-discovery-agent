@@ -43,7 +43,12 @@ test("search can only read and an empty result skips both cards", () => {
 
 test("each contact has its own record and original, up to the requested limit or five", () => {
   const people = [1, 2, 3, 4, 5, 6].map(person);
-  assert.equal(prepare(people, 2).originals.length, 2);
+  for (const [limit, count] of [[0, 0], [2, 2], [5, 5], [10, 5]]) {
+    const prepared = prepare(people, limit);
+    assert.equal(prepared.originals.length, count);
+    assert.deepEqual(JSON.parse(prepared.content).map(m => m.title), people.slice(0, count).map(p => p.fullName));
+    assert.equal(prepared.verdict, count ? "found" : "empty");
+  }
   const records = prepare(people, 10);
   assert.equal(next("contact_branch", records.verdict), "file_contact");
   const members = JSON.parse(records.content);
@@ -54,10 +59,10 @@ test("each contact has its own record and original, up to the requested limit or
   assert.deepEqual(filing.input, {
     extension: "@cinatra-ai/crm-artifacts", objectTypeId: "@cinatra-ai/crm-artifacts:contact",
     declaredMime: "application/vnd.cinatra.crm-contact+json", node_id: "file_contact",
-    content: "{{ content }}", memberTitleField: "title", memberContentField: "content", memberEchoFields: ["recordId"],
+    content: "{{ content }}", memberTitleField: "title", memberContentField: "content", memberEchoFields: ["recordId", "title"],
   });
-  const artifacts = members.map(({ recordId }, i) => ({
-    artifactId: "item-" + i, representationRevisionId: "revision-" + i, recordId,
+  const artifacts = members.map(({ recordId, title }, i) => ({
+    artifactId: "item-" + i, representationRevisionId: "revision-" + i, title, recordId,
   }));
   const { rows } = extract(steps.original_rows, { artifacts, originals: records.originals });
   for (const [i, member] of members.entries()) {
@@ -81,7 +86,7 @@ test("each contact has its own record and original, up to the requested limit or
 });
 
 const artifacts = ["", "crm:p:w:1", "", "crm:p:w:2"].map((recordId, i) => ({
-  artifactId: "item-" + i, representationRevisionId: "before-" + i, recordId,
+  artifactId: "item-" + i, representationRevisionId: "before-" + i, title: person(i).fullName, recordId,
 }));
 const targets = artifacts.map(({ artifactId }, i) => ({ artifactId, representationRevisionId: "approved-" + i }));
 const check = (answer) => extract(steps.review_answer_check, { answer, artifacts });
@@ -106,59 +111,57 @@ test("one review must approve the complete set of distinct filed items", () => {
   }
 });
 
-test("creates share a release and each update uses its own drawn ID even after review reorders items", () => {
+test("one card pairs each approved revision with its contact even when review reverses the order", () => {
   const approved = check(answer({ targets: [...targets].reverse() }));
   assert.equal(next("review_answer_branch", approved.verdict), "release_targets");
-  const groups = extract(steps.release_targets, JSON.parse(approved.targets));
-  assert.deepEqual(groups.targets0, [targets[0], targets[2]]);
-  assert.deepEqual(groups.targets1, [targets[1]]);
-  assert.deepEqual(groups.targets2, [targets[3]]);
-  assert.equal(groups.recordId1, "crm:p:w:1");
-  assert.equal(groups.recordId2, "crm:p:w:2");
-  assert.equal(next("contact_branch_3", groups.found3), "result_wrap");
+  const release = extract(steps.release_targets, JSON.parse(approved.targets));
+  assert.deepEqual(release, {
+    targets,
+    records: artifacts.map(({ artifactId, title, recordId }) => ({ artifactId, name: title, recordId })),
+    expected: targets.length,
+    wasMerged: false,
+  });
+
   const writes = Object.values(steps).filter(s => s.metadata?.cinatra?.publishes);
-  assert.equal(writes.length, 6);
-  for (const [i, step] of writes.entries()) {
-    const meta = step.metadata.cinatra;
-    assert.equal(meta.riskClass, "write");
-    assert.equal(meta.requiresApproval, false);
-    assert.deepEqual(meta.tools, [i ? "crm_contact_update" : "crm_contact_create"]);
-    assert.deepEqual(meta.publishRows, [
-      { kind: "artifacts", label: i ? "Contact" : "Contacts", input: "targets" },
-      i ? { label: "CRM contact ID", input: "recordId" } : { label: "CRM account ID", input: "accountId" },
-    ]);
-    assert.match(step.data.system, /Pass only \{"artifactId": target.artifactId, "representationRevisionId": target.representationRevisionId\}/);
-    assert.doesNotMatch(step.data.system, /recordJson|patch/);
-    const source = key => flow.data_flow_connections.find(e =>
-      e.destination_node.$component_ref === step.id && e.destination_input === key
-    ).source_output;
-    assert.equal(source("targets"), "targets" + i);
-    if (i) assert.equal(source("recordId"), "recordId" + i);
-    const save = "save_contact_pointers" + (i ? "_" + i : "");
-    assert.equal(steps[save].subflow.$component_ref, "save_one_contact");
-    assert.ok(flow.control_flow_connections.some(e => e.from_node.$component_ref === step.id && e.to_node.$component_ref === save));
-  }
+  assert.deepEqual(writes, [steps.write_contact]);
+  const [step] = writes;
+  const meta = step.metadata.cinatra;
+  assert.equal(meta.riskClass, "write");
+  assert.equal(meta.requiresApproval, false);
+  assert.deepEqual(meta.tools, ["crm_contact_create", "crm_contact_update"]);
+  assert.deepEqual(meta.publishRows, [
+    { kind: "artifacts", label: "Contacts", input: "targets" },
+    { kind: "list", label: "Contacts", input: "records", columns: [
+      { label: "Name", field: "name" },
+      { label: "CRM contact ID", field: "recordId" },
+    ] },
+    { label: "CRM account ID", input: "accountId" },
+  ]);
+  assert.match(step.data.user, /records \| tojson/);
+  assert.match(step.data.system, /For each released target make exactly one call/);
+  assert.match(step.data.system, /crm_contact_create when its recordId is empty and crm_contact_update otherwise/);
+  assert.match(step.data.system, /Pass only \{"artifactId": target.artifactId, "representationRevisionId": target.representationRevisionId\}/);
+  assert.doesNotMatch(step.data.system, /recordJson|patch/);
+  assert.equal(steps.save_contact_pointers.subflow.$component_ref, "save_one_contact");
 });
 
 test("five existing contacts use the CRM IDs from their original records and skip creation", () => {
   const people = [1, 2, 3, 4, 5].map(i => ({
     ...person(i), sourceProvider: "crm", original: { id: "crm:p:w:" + i },
   }));
-  const items = JSON.parse(prepare(people).content).map(({ content, recordId }, i) => {
+  const items = JSON.parse(prepare(people).content).map(({ content, recordId, title }, i) => {
     assert.equal(recordId, people[i].original.id);
     assert.ok(!content.includes(recordId));
-    return { artifactId: "a" + i, representationRevisionId: "r" + i, recordId };
+    return { artifactId: "a" + i, representationRevisionId: "r" + i, title, recordId };
   });
   const pins = items.map(({ artifactId, representationRevisionId }) => ({ artifactId, representationRevisionId }));
   const checked = extract(steps.review_answer_check, { answer: answer({ targets: pins }), artifacts: items });
-  const groups = extract(steps.release_targets, JSON.parse(checked.targets));
-  assert.equal(next("contact_branch_0", groups.found0), "contact_branch_1");
-  for (const [i, pin] of pins.entries()) {
-    const index = i + 1;
-    assert.equal(next("contact_branch_" + index, groups["found" + index]), "write_contact_" + index);
-    assert.deepEqual(groups["targets" + index], [pin]);
-    assert.equal(groups["recordId" + index], people[i].original.id);
-  }
+  const release = extract(steps.release_targets, JSON.parse(checked.targets));
+  assert.deepEqual(release.targets, pins);
+  assert.equal(release.wasMerged, true);
+  assert.deepEqual(release.records, pins.map(({ artifactId }, i) => ({
+    artifactId, name: people[i].fullName, recordId: people[i].original.id,
+  })));
 });
 
 test("the result preserves scoped IDs and both search and write failures", () => {
@@ -166,6 +169,6 @@ test("the result preserves scoped IDs and both search and write failures", () =>
   const failed = { name: "Pat", error: "unconfirmed" };
   assert.deepEqual(extract(steps.result, {
     searchFailures: [search],
-    writes: [{ contacts: ["crm:p:w:a"], failures: [failed] }, { contacts: ["crm:p:w:b"], failures: [] }],
-  }), { contactIds: ["crm:p:w:a", "crm:p:w:b"], failures: [search, failed], wasMerged: false });
+    contacts: ["crm:p:w:a", "crm:p:w:b"], failures: [failed],
+  }), { contactIds: ["crm:p:w:a", "crm:p:w:b"], failures: [search, failed] });
 });

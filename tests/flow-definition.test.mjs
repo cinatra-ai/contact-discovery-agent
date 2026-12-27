@@ -81,7 +81,7 @@ test("the flow declares no toolboxes", () => {
 
 test("the model step calls the application's model bridge under this agent's id and names no skill path", () => {
   const calls = modelCalls(oas);
-  assert.deepEqual(calls.map((step) => step.id), ["discover", "write_contact", ...[1, 2, 3, 4, 5].map(i => `write_contact_${i}`)]);
+  assert.deepEqual(calls.map((step) => step.id), ["discover", "write_contact"]);
   for (const step of calls) {
     assert.equal(step, refs[step.id]);
     assert.equal(step.url, "{{CINATRA_BASE_URL}}/api/llm-bridge");
@@ -155,7 +155,8 @@ test("search, filing, review and release are separate steps", () => {
     "review_target > original_rows", "original_rows > keep_original", "keep_original > review_contact",
     "review_contact > review_answer_wrap", "review_answer_wrap > review_answer_check",
     "review_answer_check > review_answer_branch", "refuse_review > review_not_approved",
-    "review_not_approved > end", "no_contact > end", "result_wrap > result",
+    "review_not_approved > end", "no_contact > end", "release_targets > write_contact",
+    "write_contact > save_contact_pointers", "save_contact_pointers > result_wrap", "result_wrap > result",
     "result > discovery_summary", "discovery_summary > end",
   ]) assert.ok(controlWires.includes(wire), wire);
   for (const wire of [
@@ -163,7 +164,9 @@ test("search, filing, review and release are separate steps", () => {
     "contact_record.content > file_contact.content", "file_contact.reviewTargets > review_contact.reviewTargets",
     "file_contact.artifacts > review_answer_wrap.artifacts", "review_contact.reviewDecision > review_answer_wrap.reviewDecision",
     "review_answer_check.targets > release_targets.text", "start.accountId > write_contact.accountId",
-    "discover.apolloHitCount > end.apolloHitCount", "discover.webFallbackUsed > end.webFallbackUsed",
+    "release_targets.targets > write_contact.targets", "release_targets.records > write_contact.records",
+    "release_targets.wasMerged > discovery_summary.wasMerged", "write_contact.contactIds > result_wrap.contactIds",
+    "write_contact.failures > result_wrap.failures", "discover.apolloHitCount > end.apolloHitCount", "discover.webFallbackUsed > end.webFallbackUsed",
     "result.contactIds > end.contactIds", "result.failures > end.failures",
   ]) assert.ok(dataWires.includes(wire), wire);
 });

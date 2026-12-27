@@ -11,7 +11,7 @@ const pkg = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8"));
 const refs = oas.$referenced_components;
 
 const STEP = "write_contact";
-const AFTER = "contact_branch_1";
+const AFTER = "result_wrap";
 const SAVES = [{ mapId: "save_contact_pointers", output: "crmContacts", variable: "contact", kind: "contact" }];
 
 const CONNECTOR_TYPE = {
