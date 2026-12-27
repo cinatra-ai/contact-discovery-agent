@@ -25,8 +25,9 @@ const person = (i) => ({
   fullName: "Person " + i, email: i + "@example.org", sourceProvider: "apollo",
   original: { id: String(i), extra: { title: 'Director "West"' } },
 });
+const accountId = "crm:p:w:account";
 const prepare = (people, limit = 5) =>
-  extract(steps.contact_record, { result: JSON.stringify(people), limit });
+  extract(steps.contact_record, { result: JSON.stringify(people), accountId, limit });
 
 test("search can only read and an empty result skips both cards", () => {
   const search = steps.discover;
@@ -68,7 +69,7 @@ test("each contact has its own record and original, up to the requested limit or
   for (const [i, member] of members.entries()) {
     assert.equal(member.recordId, "");
     assert.deepEqual(JSON.parse(member.content), {
-      cinatraCrmRecord: 1, kind: "contact", fullName: people[i].fullName, email: people[i].email,
+      cinatraCrmRecord: 1, kind: "contact", crmId: null, companyCrmId: accountId, fullName: people[i].fullName, email: people[i].email,
       firstName: null, lastName: null, phone: null, jobTitle: null, linkedinUrl: null,
       companyName: null, companyDomain: null, location: null,
       source: { provider: "apollo", id: null, retrievedAt: null },
@@ -117,7 +118,7 @@ test("one card pairs each approved revision with its contact even when review re
   const release = extract(steps.release_targets, JSON.parse(approved.targets));
   assert.deepEqual(release, {
     targets,
-    records: artifacts.map(({ artifactId, title, recordId }) => ({ artifactId, name: title, recordId })),
+    contacts: artifacts.map(({ artifactId, title, recordId }) => ({ artifactId, name: title, update: recordId !== "" })),
     expected: targets.length,
     wasMerged: false,
   });
@@ -131,27 +132,27 @@ test("one card pairs each approved revision with its contact even when review re
   assert.deepEqual(meta.tools, ["crm_contact_create", "crm_contact_update"]);
   assert.deepEqual(meta.publishRows, [
     { kind: "artifacts", label: "Contacts", input: "targets" },
-    { kind: "list", label: "Contacts", input: "records", columns: [
-      { label: "Name", field: "name" },
-      { label: "CRM contact ID", field: "recordId" },
-    ] },
-    { label: "CRM account ID", input: "accountId" },
   ]);
-  assert.match(step.data.user, /records \| tojson/);
+  // No CRM ID reaches the step: the item holds it, and the host reads it from there.
+  assert.deepEqual(step.inputs.map((i) => i.title), ["targets", "contacts", "agent_run_id"]);
+  assert.deepEqual(step.inputs[1], steps.release_targets.outputs.find((o) => o.title === "contacts"));
+  assert.doesNotMatch(JSON.stringify([release.contacts, step.data]), /recordId|accountId|crm:p:w/);
+  assert.match(step.data.user, /contacts \| tojson/);
   assert.match(step.data.system, /For each released target make exactly one call/);
-  assert.match(step.data.system, /crm_contact_create when its recordId is empty and crm_contact_update otherwise/);
+  assert.match(step.data.system, /crm_contact_update when update is true in its entry and crm_contact_create otherwise/);
   assert.match(step.data.system, /Pass only \{"artifactId": target.artifactId, "representationRevisionId": target.representationRevisionId\}/);
   assert.doesNotMatch(step.data.system, /recordJson|patch/);
   assert.equal(steps.save_contact_pointers.subflow.$component_ref, "save_one_contact");
 });
 
-test("five existing contacts use the CRM IDs from their original records and skip creation", () => {
+test("five existing contacts keep their CRM IDs in their items and are updates", () => {
   const people = [1, 2, 3, 4, 5].map(i => ({
     ...person(i), sourceProvider: "crm", original: { id: "crm:p:w:" + i },
   }));
   const items = JSON.parse(prepare(people).content).map(({ content, recordId, title }, i) => {
     assert.equal(recordId, people[i].original.id);
-    assert.ok(!content.includes(recordId));
+    assert.equal(JSON.parse(content).crmId, recordId);
+    assert.equal(JSON.parse(content).companyCrmId, accountId);
     return { artifactId: "a" + i, representationRevisionId: "r" + i, title, recordId };
   });
   const pins = items.map(({ artifactId, representationRevisionId }) => ({ artifactId, representationRevisionId }));
@@ -159,9 +160,7 @@ test("five existing contacts use the CRM IDs from their original records and ski
   const release = extract(steps.release_targets, JSON.parse(checked.targets));
   assert.deepEqual(release.targets, pins);
   assert.equal(release.wasMerged, true);
-  assert.deepEqual(release.records, pins.map(({ artifactId }, i) => ({
-    artifactId, name: people[i].fullName, recordId: people[i].original.id,
-  })));
+  assert.deepEqual(release.contacts, pins.map(({ artifactId }, i) => ({ artifactId, name: people[i].fullName, update: true })));
 });
 
 test("the result preserves scoped IDs and both search and write failures", () => {

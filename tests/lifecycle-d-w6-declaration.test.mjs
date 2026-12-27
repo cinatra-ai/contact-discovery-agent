@@ -72,7 +72,7 @@ test("the run files contact items before review and returns plain outputs", () =
   ]);
   assert.deepEqual(artifactDependencies, [{
     packageName: "@cinatra-ai/crm-artifacts", kind: "artifact", edgeType: "runtime",
-    requirement: "required", versionConstraint: { kind: "semver-range", range: "^0.1.0" },
+    requirement: "required", versionConstraint: { kind: "semver-range", range: "^0.1.1" },
   }]);
   assert.equal(cinatra.dependencies.find(d => d.packageName === "@cinatra-ai/crm-connector").versionConstraint.range, "^0.1.7");
   assert.deepEqual(bindings, []);

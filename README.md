@@ -6,9 +6,9 @@ Each match becomes a Contact item for this run. The agent keeps the original res
 
 Review all contacts together. Rejecting the review leaves the CRM unchanged. After approval, check the pinned revisions on the publish card.
 
-**Allow** releases the contacts on that card. The connector reads the name, email, job title and LinkedIn URL from each released revision. The agent saves a pointer for each confirmed write. **Do not allow** stops the run before that card’s writes.
+**Allow** releases the contacts on that card. The connector reads every value from each released revision: the name, email, job title and LinkedIn URL, the ID of a contact that is already in the CRM and the ID of the company. The agent saves a pointer for each confirmed write. **Do not allow** stops the run before that card’s writes.
 
-**Install.** Add `@cinatra-ai/contact-discovery-agent` with `@cinatra-ai/crm-artifacts` (^0.1.0) and `@cinatra-ai/crm-connector` (^0.1.7), and connect a CRM. Apollo is optional.
+**Install.** Add `@cinatra-ai/contact-discovery-agent` with `@cinatra-ai/crm-artifacts` (^0.1.1) and `@cinatra-ai/crm-connector` (^0.1.7), and connect a CRM. Apollo is optional.
 
 **API contract.** Inputs: the scoped `accountId` returned by the CRM tools, and the optional `titlePatterns` (default founder, CEO and CTO), `maxContacts` (default three, at most five) and `apolloFirst`. Outputs: `contactIds` for confirmed writes, `apolloHitCount`, `webFallbackUsed` and `failures` with a name and error for each problem.
 
