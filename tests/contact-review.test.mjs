@@ -345,6 +345,29 @@ test("a contact of the CRM that belongs to another company is not filed", () => 
   assert.deepEqual(prepare([{ ...person(2), fullName: "Person 1" }, row({ id: "crm:p:w:1", accountId: "x" })]).failures, [{ name: "Person 1", error: "other_company" }]);
 });
 
+test("a person whom the CRM has is not created from another result", () => {
+  const profile = "https://www.linkedin.com/in/one";
+  const found = { ...person(1), linkedinUrl: profile };
+  const crm = { ...found, sourceProvider: "crm" };
+  for (const [other, error, name = "Person 1"] of [
+    [{ ...crm, original: { id: "crm:p:w:1", accountId: "crm:p:w:other" } }, "other_company"],
+    [{ ...crm, original: inCrm("crm:p:w:%zz") }, "unreadable_crm_id"],
+    [{ ...crm, original: { accountId } }, "unreadable_crm_id"],
+    [{ ...crm, original: {} }, "unreadable_result"],
+    [{ ...crm, original: "row" }, "unreadable_result"],
+    [{ sourceProvider: "crm", original: inCrm("crm:p:w:1"), linkedinUrl: profile }, "no_name", profile],
+    [{ ...found, sourceProvider: "web", original: { note: "crm:p:w:1" } }, "crm_id_in_result"],
+  ]) {
+    for (const people of [[found, other], [other, found]]) {
+      const { verdict, failures } = prepare([...people]);
+      assert.deepEqual([verdict, failures], ["empty", [{ name, error }]], error);
+    }
+    // The record that can be updated wins.
+    const kept = prepare([other, found, { ...crm, original: inCrm("crm:p:w:2") }]);
+    assert.deepEqual([JSON.parse(kept.content).map((c) => c.recordId), kept.failures], [["crm:p:w:2"], []], error);
+  }
+});
+
 test("every result that the flow leaves out is a failure with its name", () => {
   const reported = { name: "Apollo", error: "timeout" };
   const people = [
@@ -361,8 +384,8 @@ test("every result that the flow leaves out is a failure with its name", () => {
     { name: "Person 5", error: "no_dedup_key" }, { name: "https://example.com/6", error: "no_name" },
     { name: "Person 8", error: "over_the_limit" }, { name: "Person 9", error: "over_the_limit" },
   ]);
-  // A second result of one person is no failure, also when it could not be kept by itself or has another name.
-  assert.deepEqual(prepare([person(1), person(1), { ...person(1), fullName: "P. One", original: { id: "crm:p:w:4" } }]).failures, []);
+  // A second result of one person is no failure, also with another name or when it could not be kept by itself.
+  assert.deepEqual(prepare([person(1), { ...person(1), fullName: "P. One" }, { ...person(1), original: {} }]).failures, []);
   assert.equal(prepare([person(1), person(2)], 1, { failures: [{ name: "Person 2", error: "over_the_limit" }] }).failures.length, 1);
   // Two people of one name are two people.
   assert.deepEqual(prepare([person(1), { ...person(2), fullName: "Person 1", original: {} }]).failures, [{ name: "Person 1", error: "unreadable_result" }]);
