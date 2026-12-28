@@ -115,7 +115,7 @@ test("one review must approve the complete set of distinct filed items", () => {
 test("a contact from Apollo or the web whose row holds a CRM ID is not filed", () => {
   const id = "crm:p:w:7";
   for (const sourceProvider of ["apollo", "web"]) {
-    for (const original of [{ id }, { person: { ids: [id] } }]) {
+    for (const original of [{ id }, { person: { ids: [id] } }, { id: ` ${id}\n` }]) {
       const records = prepare([{ ...person(1), sourceProvider, original }, person(2)]);
       assert.deepEqual(JSON.parse(records.content).map((m) => m.title), ["Person 2"]);
       assert.equal(records.originals.length, 1);
@@ -175,10 +175,39 @@ test("five existing contacts keep their CRM IDs in their items and are updates",
 });
 
 test("the result preserves scoped IDs and both search and write failures", () => {
-  const search = { name: "Apollo", error: "not_connected" };
+  const search = { name: "Apollo", error: "not `connected`" };
   const failed = { name: "Pat", error: "unconfirmed" };
-  assert.deepEqual(extract(steps.result, {
-    searchFailures: [search],
-    contacts: ["crm:p:w:a", "crm:p:w:b"], failures: [failed],
-  }), { contactIds: ["crm:p:w:a", "crm:p:w:b"], failures: [search, failed] });
+  const values = { searchFailures: [search], contactIds: ["crm:p:w:a", "crm:p:w:b"], failures: [failed] };
+  // The text that the first step writes from its template is what the second step reads.
+  const text = steps.result_wrap.template.replace(/\{\{ (\w+) \| tojson \| replace\('`', '\\\\u0060'\) \}\}/g,
+    (_, name) => JSON.stringify(values[name]).replaceAll("`", "\\u0060"));
+  assert.doesNotMatch(text, /\{\{|`/);
+  assert.deepEqual(extract(steps.result, JSON.parse(text)), { contactIds: values.contactIds, failures: [search, failed] });
+});
+
+test("a person found twice is filed once, and the CRM contact is the one that stays", () => {
+  const titles = (people) => JSON.parse(prepare(people).content).map((c) => c.title);
+  const crm = { ...person(3), email: "1@example.org", sourceProvider: "crm", original: { id: "crm:p:w:3" } };
+  assert.deepEqual(titles([person(1), { ...person(2), email: " 1@Example.org" }]), ["Person 1"]);
+  assert.deepEqual(titles([person(1), crm]), ["Person 3"]);
+  for (const end of [" ", "\n"]) assert.deepEqual(titles([{ ...crm, original: { id: `crm:p:w:3${end}` } }]), []);
+  const linked = (i, linkedinUrl) => ({ ...person(i), linkedinUrl });
+  assert.deepEqual(titles([linked(1, "https://example.com/in/a"), linked(2, "https://example.com/in/A/?x=1"), linked(4, "https://example.com/in/b")]), ["Person 1", "Person 4"]);
+  const forms = ["http://de.linkedin.com/in/a", "https://www.linkedin.com/in/a", "https://linkedin.com/in/a/"].map((url, i) => linked(i + 1, url));
+  assert.deepEqual(titles(forms), ["Person 1"]);
+  assert.deepEqual(titles([forms[0], { ...forms[1], sourceProvider: "crm", original: { id: "crm:p:w:2" } }]), ["Person 2"]);
+  // Two results can meet one contact of the CRM; two contacts of the CRM stay two.
+  assert.deepEqual(titles([crm, { ...crm, fullName: "Person 4" }]), ["Person 3"]);
+  assert.deepEqual(titles([crm, { ...crm, fullName: "Person 4", original: { id: "crm:p:w:4" } }]), ["Person 3", "Person 4"]);
+  // A second result of one person takes no place of the limit, and the kept rows stay beside their items.
+  const kept = prepare([person(1), person(1), person(2)], 2);
+  assert.deepEqual(JSON.parse(kept.content).map((c) => c.title), ["Person 1", "Person 2"]);
+  assert.deepEqual(kept.originals.map((o) => JSON.parse(o.original).id), ["1", "2"]);
+});
+
+test("the tools the flow calls on every review are required", () => {
+  const { cinatra } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+  for (const tool of ["extension_data", "run_refuse"]) {
+    assert.equal(cinatra.consumes.find((c) => c.primitive === tool)?.requirement, "required", tool);
+  }
 });

@@ -194,7 +194,7 @@ test("the saves run after the step that writes the records, and before the run g
 
 const system = refs[STEP].data.system;
 const RUN = { cinatra_run_id: "run-1", accountId: "crm-account-1" };
-const CONTACTS = [1, 2, 3].map((n) => ({ id: `crm-contact-${n}`, name: `Contact ${n}` }));
+const CONTACTS = [1, 2, 3].map((n) => ({ id: `crm-contact-${n}`, name: `Contact ${n}`, provider: "crm", workspace: "team" }));
 const answerWith = (crmContacts) => ({
   [STEP]: { contactIds: crmContacts.map((c) => c.id), apolloHitCount: crmContacts.length, webFallbackUsed: false, failures: [], crmContacts },
 });
@@ -206,11 +206,21 @@ test("no confirmed write saves no pointer", () => {
 test("the saved external_id comes from the CRM response", () => {
   assert.match(system, /name and scoped id the CRM returned/);
   assert.doesNotMatch(system, /result\.id, name: result\.name/, "the instructions still take the candidate's id");
-  // A web candidate has no id at all; the contact the CRM created for it has one.
+  assert.match(system, /one \{id,name,provider,workspace\} pointer per confirmed write in order/);
+  assert.match(system, /Split crm:provider:workspace:id on colons first and percent-decode each component once for the pointer\. Use an empty workspace when absent\./);
+  // The pointers as the instructions make them of the ids the CRM returned: encoded components, and no workspace.
+  const pointerOf = (scopedId, name) => {
+    const [, provider, workspace, id] = scopedId.split(":").map(decodeURIComponent);
+    return { id, name, provider, workspace };
+  };
   const host = store();
-  const run = walk(RUN, answerWith([{ id: "crm-contact-from-web", name: "Ada Example" }]), host.save);
+  const written = [pointerOf("crm:hub%3Aeu:team%20a:42%2F7", "Ada Example"), pointerOf("crm:hub::9", "Bo Example")];
+  const run = walk(RUN, answerWith(written), host.save);
   assert.equal(run.state, "completed");
-  assert.deepEqual(run.sent.map((b) => b.input.rawData.external_id), ["crm-contact-from-web"]);
+  assert.deepEqual(run.sent.map((b) => b.input.rawData), [
+    { type: "contact", external_id: "42/7", name: "Ada Example", external_source: "hub:eu", external_workspace: "team a" },
+    { type: "contact", external_id: "9", name: "Bo Example", external_source: "hub", external_workspace: "" },
+  ]);
 });
 
 test("a save that fails three times stops the list; walking the same contacts again keeps one pointer each", () => {
