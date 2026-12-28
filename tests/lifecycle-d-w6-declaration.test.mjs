@@ -65,25 +65,49 @@ test("the manifest claims a gate only when the flow has one", () => {
   if (claimed) assert.equal(real, true);
 });
 
-// ---------------------------------------------------------------------------
-// 6e — the non-producers declare nothing. This agent's terminal outputs are
-// contact ids, a provider hit count, a web-fallback flag and a failures list, none of them an artifact-class work product, so there is no
-// produces entry, no binding and no artifact dependency to carry. A value that
-// grows past the document floor lands as structured data by the default road,
-// which needs no declaration of its own — the floor decides it, never the
-// meaning. The fixture states the absence so a later wave cannot add a
-// declaration here without saying why.
-// ---------------------------------------------------------------------------
+/** The steps that the connections lead through: each branching step takes the named branch, or its default. */
+function path(...taken) {
+  const steps = [];
+  for (let at = oas.start_node.$component_ref; at; ) {
+    assert.ok(!steps.includes(at), `${at} runs twice`);
+    steps.push(at);
+    const out = oas.control_flow_connections.filter((e) => e.from_node.$component_ref === at);
+    const edge = out.length > 1 ? out.find((e) => taken.includes(e.from_branch)) ?? out.find((e) => e.from_branch === "default") : out[0];
+    at = edge?.to_node.$component_ref;
+  }
+  return steps;
+}
 
-test("6e — nothing declared: no produces entry, on the manifest or its mirror", () => {
-  assert.equal(cinatra.produces, undefined);
-  assert.equal(oas.metadata?.cinatra?.produces, undefined);
+/** Every step that names the tool, in subflows too: a fixed call, or a model step that may call it. */
+function stepsWithTool(tool, value = oas, found = []) {
+  if (Array.isArray(value)) for (const v of value) stepsWithTool(tool, v, found);
+  else if (value && typeof value === "object") {
+    if (value.data?.tool === tool || value.metadata?.cinatra?.tools?.includes(tool)) found.push(value.id);
+    for (const v of Object.values(value)) stepsWithTool(tool, v, found);
+  }
+  return found;
+}
+
+test("the connections lead through one filing step when the search found something, and through none when it did not", () => {
+  const filing = stepsWithTool("artifact_materialize");
+  assert.deepEqual(filing, ["file_contact"]);
+  const calls = (...taken) => path(...taken).filter((id) => filing.includes(id)).length;
+  assert.equal(calls("found", "approved"), 1);
+  assert.equal(calls("found"), 1, "a refused review");
+  assert.equal(calls(), 0, "an empty search");
+  assert.ok(path("found", "approved").includes("write_contact"));
+  assert.ok(path().includes("no_contact"));
 });
 
-test("6e — nothing bound: no end-node output carries an artifact block", () => {
+test("the run files contact items before review and returns plain outputs", () => {
+  assert.equal(cinatra.hasApprovalGates, true);
+  assert.deepEqual(cinatra.produces, [
+    { extension: "@cinatra-ai/crm-artifacts", objectTypeId: "@cinatra-ai/crm-artifacts:contact" },
+  ]);
+  assert.deepEqual(artifactDependencies, [{
+    packageName: "@cinatra-ai/crm-artifacts", kind: "artifact", edgeType: "runtime",
+    requirement: "required", versionConstraint: { kind: "semver-range", range: "^0.1.1" },
+  }]);
+  assert.equal(cinatra.dependencies.find(d => d.packageName === "@cinatra-ai/crm-connector").versionConstraint.range, "^0.1.7");
   assert.deepEqual(bindings, []);
-});
-
-test("6e — no artifact dependency edge", () => {
-  assert.deepEqual(artifactDependencies, []);
 });

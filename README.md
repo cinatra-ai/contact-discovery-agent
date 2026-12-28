@@ -1,16 +1,20 @@
 # Contact Discovery Agent
 
-Find the right people at a company you already have in your CRM. Point the agent at an existing account, tell it which job titles you care about, and it pulls matching contacts from Apollo first — falling back to a LinkedIn web search when Apollo is unavailable — then saves them as new contact records attached to that account.
+Find up to five people at an existing CRM account. The agent looks for matching job titles in Apollo and falls back to LinkedIn profiles through web search. Search makes no CRM changes.
 
-**Install:** add `@cinatra-ai/contact-discovery-agent` via the Cinatra marketplace or Extensions page. No extra packages are required.
+Each person becomes a Contact item. The original result stays in the CRM artifact extension’s `contacts` table. The flow checks the form of every result. One result in doubt stops all filing, and `failures` names everyone. When nobody is found, the run ends without a card. An answer that cannot be read fails the run.
 
-**Configuration:** the only required input is `accountId` (the CRM provider-native id, e.g. a Twenty Company id). Optional inputs: `titlePatterns` (default `["founder", "CEO", "CTO"]`), `maxContacts` (default `3`, capped at `5`), and `apolloFirst` (default `true`; set to `false` to skip Apollo and go straight to the LinkedIn fallback).
+**Repeated runs.** The agent does not look people up in the CRM. A repeated search over the same account can prepare the same people again, and releasing them creates duplicates. You see every item before it is written, so watch for people you already have.
 
-**API contract:** inputs are `accountId` (string, required), `titlePatterns` (array of strings), `maxContacts` (integer), and `apolloFirst` (boolean). Outputs are `contactIds` (array of CRM contact ids), `apolloHitCount` (integer), `webFallbackUsed` (boolean), and `failures` (array of `{name, error}` objects).
+Review all contacts together. Rejecting the review leaves the CRM unchanged. After approval, check the pinned revisions on the publish card.
 
-**Troubleshooting:** if Apollo returns zero results, verify the account has a domain name in your CRM — that domain drives the people-search query. Contacts without an email or LinkedIn URL are skipped and appear in `failures[]`. Re-running over the same account creates duplicates; dedup at the orchestrator level using `crm_contact_search`.
+**Allow** releases the contacts on that card. The connector reads every value from each released revision: the name, email, job title, LinkedIn URL and the ID of the company. The agent saves a pointer for each confirmed write. If the CRM confirms more contacts than you released, the run stops and saves no pointer. The CRM then already holds the contacts that were written. **Do not allow** stops the run before that card’s writes.
 
-**Development:** the flow and the LLM instructions both live in `cinatra/oas.json` (the `discover` node's `data.system`). Run `node extension-kind-gate.mjs` at the repo root before publishing.
+**Install.** Add `@cinatra-ai/contact-discovery-agent` with `@cinatra-ai/crm-artifacts` (^0.1.1) and `@cinatra-ai/crm-connector` (^0.1.7), and connect a CRM. Apollo is optional.
+
+**API contract.** Inputs: the scoped `accountId` returned by the CRM tools, and the optional `titlePatterns` (default founder, CEO and CTO), `maxContacts` (default three, at most five) and `apolloFirst`. Outputs: `contactIds` for confirmed writes, `apolloHitCount`, `webFallbackUsed` and `failures` with a name and error for each problem.
+
+**Development.** The flow lives in `cinatra/oas.json`. The contract tests use Node's test runner and jq.
 
 ## Works with
 
@@ -19,10 +23,8 @@ Find the right people at a company you already have in your CRM. Point the agent
 
 ## Capabilities
 
-- Discover decision-makers at a target account by job title
-- Use Apollo people-search as the primary source when the Apollo connector is connected
-- Fall back to a LinkedIn web search when Apollo is unavailable or returns no usable results
-- Require email or LinkedIn URL before persisting a contact; include Apollo person id when present
-- Save discovered people as contacts attached to the right account via the CRM facade
-- Return a structured summary of contact ids, Apollo hit count, fallback status, and per-contact failures
-- Cap contacts persisted per run at five regardless of the `maxContacts` input
+- Find up to five contacts at a CRM account without writing to the CRM
+- File each contact as an item with its original search result
+- Ask a person to review the items and to release the approved revisions
+- Create a contact only after the release
+- Save a pointer after each write
