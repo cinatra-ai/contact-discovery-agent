@@ -17,7 +17,7 @@ const controlEdges = (oas.control_flow_connections ?? []).map((e) => ({
 }));
 const outsideComment = (message) => String(message ?? "").replace(/\{#[\s\S]*?#\}/g, "");
 
-const SEARCH_CODES = ["account_not_found", "ambiguous", "check_failed", "crm_id_in_result", "no_dedup_key", "no_org_match", "no_web_result", "not_connected", "other_company"];
+const SEARCH_CODES = ["account_not_found", "ambiguous", "check_failed", "crm_id_in_result", "no_dedup_key", "no_name", "no_org_match", "no_web_result", "not_connected", "other_company"];
 // The codes that the flow itself gives to a result it leaves out.
 const FLOW_CODES = ["check_failed", "crm_id_in_result", "no_dedup_key", "no_name", "other_company", "over_the_limit", "unreadable_crm_id", "unreadable_result"];
 
@@ -40,17 +40,17 @@ const REASONS =
 
 const NO_CONTACT =
   "{# pyagentspec-input-hint (do not remove): {{ failures }} #}" +
-  "{% if failures and failures[0].error == 'account_not_found' %}" +
+  "{% if failures | map(attribute='error') | unique | list == ['account_not_found'] %}" +
   "No contacts were searched for: the company could not be found in the CRM." +
   "{% elif failures %}No contacts were saved for this company." + REASONS +
   "{% else %}No contacts were found for this company for the job titles you set.{% endif %}";
 
 const SUMMARY =
-  "{# pyagentspec-input-hint (do not remove): {{ contactIds }} {{ failures }} {{ webFallbackUsed }} {{ wasMerged }} {{ expected }} {{ searchFailures }} #}" +
+  "{# pyagentspec-input-hint (do not remove): {{ contactIds }} {{ failures }} {{ originals }} {{ wasMerged }} {{ expected }} {{ searchFailures }} #}" +
   "{% if contactIds %}" +
   "{% if contactIds | length == 1 %}One contact was found and saved to the CRM" +
   "{% else %}{{ contactIds | length }} contacts were found and saved to the CRM{% endif %}" +
-  "{% if webFallbackUsed %} from a web search{% else %} from Apollo{% endif %}." +
+  "{% if originals | map(attribute='sourceProvider') | unique | list == ['web'] %} from a web search{% elif originals | map(attribute='sourceProvider') | unique | list == ['apollo'] %} from Apollo{% endif %}." +
   "{% if contactIds | length < expected %}" +
   "{% if expected - (contactIds | length) == 1 %} 1 was not saved.{% else %} {{ expected - (contactIds | length) }} were not saved.{% endif %}" +
   "{% elif contactIds | length == 1 %}" +
@@ -79,7 +79,7 @@ test("each of the three endings is a message to the person", () => {
   assert.deepEqual(refs.discovery_summary.inputs, [
     { title: "contactIds", type: "array", json_schema: { items: { type: "string" } }, default: [] },
     failures("failures"),
-    { title: "webFallbackUsed", type: "boolean", default: false },
+    { ...refs.contact_record.outputs.find((output) => output.title === "originals"), default: [] },
     { title: "wasMerged", type: "boolean" },
     { title: "expected", type: "integer" },
     failures("searchFailures"),
@@ -95,20 +95,12 @@ test("each ending uses a plain sentence", () => {
   assert.equal(refs.review_not_approved.message, "The review did not approve a contact revision, so nothing was written to the CRM.");
 });
 
-test("every failure code the search step names reaches a plain sentence", () => {
+test("the search step and the flow give only the failure codes that the tables below hold", () => {
   const named = new Set([...refs.discover.data.system.matchAll(/\berror:\s*"([a-z_]+)"/g)].map((m) => m[1]));
   assert.deepEqual([...named].sort(), SEARCH_CODES);
   const program = refs.contact_record.output_values.failures;
   const given = new Set([...program.matchAll(/(?:then|error:) "([a-z_]+)"/g)].map((m) => m[1]));
   assert.deepEqual([...given].sort(), FLOW_CODES);
-  const spoken = new Set([...outsideComment(refs.no_contact.message).matchAll(/\.error == '([a-z_]+)'/g)].map((m) => m[1]));
-  // A failed check has the general sentence: a search did not succeed.
-  assert.deepEqual([...spoken, "check_failed"].sort(), [...new Set([...SEARCH_CODES, ...FLOW_CODES])].sort());
-  for (const { message } of [refs.no_contact, refs.discovery_summary]) {
-    const rendered = outsideComment(message);
-    assert.match(rendered, /\{% else %\}[^{]*\{\{ f\.name \}\}[^{]*\{% endif %\}\{% endfor %\}/);
-    assert.doesNotMatch(rendered, /\{\{\s*(f\.error|failures|searchFailures|contactIds)\s*\}\}/);
-  }
 });
 
 function consumedInputs(node) {
@@ -184,3 +176,112 @@ test("an output message declares only inputs its template reads", () => {
   }
   assert.deepEqual(offenders, [], "the runtime rejects an input the template never reads: " + offenders.join(", "));
 });
+
+// The forms of the two endings, each with its meaning. Another form throws.
+const FORMS = {
+  "failures": "v.failures", "searchFailures": "v.searchFailures", "contactIds": "v.contactIds", "wasMerged": "v.wasMerged", "f.name": "f.name",
+  "contactIds | length": "v.contactIds.length", "searchFailures | length": "v.searchFailures.length",
+  "contactIds | length == 1": "v.contactIds.length === 1", "contactIds | length < expected": "v.contactIds.length < v.expected",
+  "expected - (contactIds | length)": "v.expected - v.contactIds.length", "expected - (contactIds | length) == 1": "v.expected - v.contactIds.length === 1",
+  "failures | map(attribute='error') | unique | list == ['account_not_found']": "only(v.failures, 'error', 'account_not_found')",
+  "originals | map(attribute='sourceProvider') | unique | list == ['web']": "only(v.originals, 'sourceProvider', 'web')",
+  "originals | map(attribute='sourceProvider') | unique | list == ['apollo']": "only(v.originals, 'sourceProvider', 'apollo')",
+};
+const form = (text) => {
+  const code = /^f\.error == '([a-z_]+)'$/.exec(text);
+  assert.ok(code || Object.hasOwn(FORMS, text), "a form this test does not read: " + text);
+  return code ? `f.error === "${code[1]}"` : FORMS[text];
+};
+const reader = (message) => {
+  const body = outsideComment(message).split(/(\{%.*?%\}|\{\{.*?\}\})/).map((part) => {
+    const [, tag, rest] = /^\{% (if|elif|else|endif|for f in|endfor) ?(.*?) ?%\}$/.exec(part) ?? [];
+    if (tag === "if") return `if (yes(${form(rest)})) {`;
+    if (tag === "elif") return `} else if (yes(${form(rest)})) {`;
+    if (tag === "else") return "} else {";
+    if (tag === "for f in") return `for (const f of ${form(rest)}) {`;
+    if (tag) return "}";
+    const print = /^\{\{ (.*) \}\}$/.exec(part);
+    assert.ok(print || !/\{[%{]/.test(part), "a tag this test does not read: " + part);
+    return `out += ${print ? form(print[1]) : JSON.stringify(part)};`;
+  });
+  const yes = (value) => (Array.isArray(value) ? value.length > 0 : Boolean(value));
+  const only = (list, key, value) => list.length > 0 && list.every((one) => one[key] === value);
+  const run = new Function("v", "yes", "only", `let out = ""; ${body.join("\n")} return out;`);
+  return (values) => run(values, yes, only);
+};
+
+// What a person reads for each problem, whatever stands beside it.
+const GENERAL = (name) => ` A search or a save for ${name} did not succeed.`;
+const SAID = {
+  account_not_found: GENERAL,
+  ambiguous: (name) => ` More than one contact in the CRM matches ${name}, so none was used.`,
+  check_failed: GENERAL,
+  crm_id_in_result: (name) => ` ${name} was left out, because the search result holds an ID of the CRM.`,
+  no_dedup_key: (name) => ` ${name} was found but has no email address or profile link to save.`,
+  no_name: (name) => ` ${name} was left out, because the search result names no person.`,
+  no_org_match: () => " Apollo found no company of this name.",
+  no_web_result: (name) => ` A web search found no profile for the job title ${name}.`,
+  not_connected: () => " Apollo is not connected, so only the web was searched.",
+  other_company: (name) => ` ${name} is already in the CRM, but not at this company.`,
+  over_the_limit: (name) => ` ${name} was found too, but the maximum was reached.`,
+  unreadable_crm_id: (name) => ` ${name} was left out, because the CRM gave no ID that can be read.`,
+  unreadable_result: (name) => ` ${name} was left out, because the search result could not be read.`,
+};
+const KINDS = Object.keys(SAID);
+const said = (list) => list.map((one) => (SAID[one.error] ?? GENERAL)(one.name)).join("");
+const failed = (error) => ({ name: "name of " + error, error });
+
+// Nothing saved: every set of the kinds of problems, in both orders.
+const NOTHING_SAVED = [];
+for (let set = 0; set < 2 ** KINDS.length; set++) {
+  const list = KINDS.filter((_, bit) => set & (2 ** bit)).map(failed);
+  for (const failures of list.length > 1 ? [list, [...list].reverse()] : [list]) {
+    const text = !list.length ? "No contacts were found for this company for the job titles you set."
+      : list.length === 1 && list[0].error === "account_not_found" ? "No contacts were searched for: the company could not be found in the CRM."
+      : "No contacts were saved for this company." + said(failures);
+    NOTHING_SAVED.push({ step: "no_contact", values: { failures }, text });
+  }
+}
+
+// Two people with the same problem.
+for (const kind of KINDS) {
+  const failures = [failed(kind), { name: "second", error: kind }];
+  NOTHING_SAVED.push({ step: "no_contact", values: { failures }, text: kind === "account_not_found" ? "No contacts were searched for: the company could not be found in the CRM." : "No contacts were saved for this company." + said(failures) });
+}
+
+// After a write: one to five filed contacts of every mix of sources, any number of them saved, with no problem of the search, each one and all.
+// The write step reports each contact that was not saved, or none of them.
+const FILED = [];
+for (let apollo = 0; apollo <= 5; apollo++) for (let web = 0; apollo + web <= 5; web++) for (let crm = 0; apollo + web + crm <= 5; crm++) {
+  const expected = apollo + web + crm;
+  const originals = [["web", web], ["crm", crm], ["apollo", apollo]].flatMap(([sourceProvider, count]) => Array(count).fill({ place: "0", sourceProvider, original: "{}" }));
+  // Which of a mix were saved is not known here, so a mix names no source.
+  const source = apollo === expected ? " from Apollo" : web === expected ? " from a web search" : "";
+  for (let saved = 0; expected && saved <= expected; saved++) for (const wasMerged of [true, false]) for (const reported of saved < expected ? [true, false] : [true]) for (const kinds of [[], ...KINDS.map((kind) => [kind]), KINDS]) {
+    const searchFailures = kinds.map(failed);
+    const failures = [...searchFailures, ...Array.from({ length: reported ? expected - saved : 0 }, (_, i) => ({ name: "unsaved " + i, error: "save_failed: not_connected" }))];
+    const text = (saved === 0 ? "No contacts were saved for this company. The CRM did not confirm the write."
+      : (saved === 1 ? "One contact was" : saved + " contacts were") + " found and saved to the CRM" + source + "." +
+        (saved < expected ? (expected - saved === 1 ? " 1 was not saved." : ` ${expected - saved} were not saved.`)
+          : saved > 1 ? ""
+          : wasMerged ? " The contact was already in the CRM, so its existing contact record was used."
+          : " The contact was not in the CRM yet, so a new contact record was created for it.") +
+        (kinds.length ? ` ${kinds.length} other people or searches could not be used; they are listed with the run.` : "")) + said(failures);
+    FILED.push({ step: "discovery_summary", values: { contactIds: Array.from({ length: saved }, (_, i) => "id " + i), failures, originals, wasMerged, expected, searchFailures }, text });
+  }
+}
+
+const readsAs = (table) => {
+  const read = { no_contact: reader(refs.no_contact.message), discovery_summary: reader(refs.discovery_summary.message) };
+  const wrong = table.filter(({ step, values, text }) => read[step](values) !== text);
+  assert.deepEqual(wrong.slice(0, 2).map(({ step, values, text }) => ({ values, is: read[step](values), text })), [], wrong.length + " of " + table.length);
+};
+
+// Wrong versions: the missing company hides the other problems, or counts only when it stands first; a problem without its sentence.
+test("after an empty search the ending names every problem, in every combination", () => {
+  assert.deepEqual(KINDS, [...new Set([...SEARCH_CODES, ...FLOW_CODES])].sort());
+  readsAs(NOTHING_SAVED);
+});
+
+// Wrong versions: a mixed batch, or a contact of the CRM, reported as found by Apollo or on the web.
+test("after a write the ending names a source only when every filed contact came from it", () => readsAs(FILED));
