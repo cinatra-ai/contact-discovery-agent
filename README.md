@@ -2,7 +2,7 @@
 
 Find up to five people at an existing CRM account. The agent looks for matching job titles in Apollo, falls back to LinkedIn profiles through web search and checks the CRM for existing contacts. Search makes no CRM changes.
 
-Each match becomes a Contact item for this run. The agent keeps the original result in the CRM artifact extension’s `contacts` table. Results that share an email, a LinkedIn profile, another identical link or a contact’s CRM ID count as one contact. A person is kept only when every CRM lookup was complete, every result for this person is clean and the CRM has at most one contact for this person, at this company. Otherwise nothing is written for this person, and `failures` holds the name and the reason. If there are no matches, the run ends without an item or a card. If the search answer cannot be read, the run fails.
+Each match becomes a Contact item. The original result stays in the CRM artifact extension’s `contacts` table. Results that share an email, a LinkedIn profile, another identical link or a contact’s CRM ID count as one contact. A person is kept only when every CRM lookup was complete, each of their results is clean and the CRM has at most one contact for them, at this company. Otherwise `failures` holds the name and the reason. An unreadable result, a failed one without email and link, or a CRM ID in an Apollo or web result stops all filing. Without a match, the run ends without a card. An answer that cannot be read fails the run.
 
 Review all contacts together. Rejecting the review leaves the CRM unchanged. After approval, check the pinned revisions on the publish card.
 

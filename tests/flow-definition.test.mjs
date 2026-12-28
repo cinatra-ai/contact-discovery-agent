@@ -286,7 +286,7 @@ test("the flow programs use these patterns and no others, and each check of a va
   // One check reads the CRM IDs in every program: the escapes of an ID and what is decoded, then the form.
   const ID = ["(?<s>(%[0-9A-Fa-f]{2})+)", "%(..)", UTF8, WHOLE_ID, ":"];
   const TRIM = String.raw`\\A\\s+|\\s+\\z`;
-  const PROFILE = String.raw`\\A((https?:)?//)?([a-z0-9-]+\\.)*linkedin\\.com(:[0-9]+)?/(mwlite/)?in/(?<name>[^/?#]+)`;
+  const PROFILE = String.raw`\\A((https?:)?//)?([a-z0-9-]+\\.)*linkedin\\.com(:[0-9]+)?/(mwlite/)?in/(?<name>[^/?#\\s]+)\\S*\\z`;
   // Each program for itself, in the order it has them.
   const patterns = {};
   for (const [id, step] of Object.entries(refs)) {
@@ -295,10 +295,7 @@ test("the flow programs use these patterns and no others, and each check of a va
       if (found.length > 0) patterns[`${id}.${title}`] = found;
     }
   }
-  // What stands after an ID in a longer text is no part of the ID.
-  const AFTER_ID = String.raw`([.~-]*[^\\w%.~-][\\s\\S]*|[.~-]+)\\z`;
-  const NOT_SHOWN = String.raw`\\A\\s*email_not_unlocked@`;
-  const search = [...ID, ID_INSIDE, NOT_BLANK, NOT_SHOWN, TRIM, PROFILE, ":", String.raw`crm\\z`, AFTER_ID];
+  const search = [...ID, ID_INSIDE, NOT_BLANK, TRIM, TRIM, PROFILE];
   const review = [...ID, String.raw`\\A\\S+\\z`, NOT_BLANK];
   assert.deepEqual(patterns, {
     "contact_record.verdict": search, "contact_record.content": search, "contact_record.originals": search,
