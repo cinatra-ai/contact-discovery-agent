@@ -1,16 +1,16 @@
 # Contact Discovery Agent
 
-Find the right people at a company you already have in your CRM. Point the agent at an existing account, tell it which job titles you care about, and it pulls matching contacts from Apollo first — falling back to a LinkedIn web search when Apollo is unavailable — then saves them as new contact records attached to that account.
+Find the right people at a company you already have in your CRM. The agent looks for the job titles you care about in Apollo first and falls back to a LinkedIn web search. You review each person it found, and only the contacts you release are created in the CRM.
 
-**Install:** add `@cinatra-ai/contact-discovery-agent` via the Cinatra marketplace or Extensions page. No extra packages are required.
+**Install:** add `@cinatra-ai/contact-discovery-agent` via the Cinatra marketplace or Extensions page. It needs `@cinatra-ai/crm-artifacts` and `@cinatra-ai/crm-connector`. Apollo is optional.
 
-**Configuration:** the only required input is `accountId` (the CRM provider-native id, e.g. a Twenty Company id). Optional inputs: `titlePatterns` (default `["founder", "CEO", "CTO"]`), `maxContacts` (default `3`, capped at `5`), and `apolloFirst` (default `true`; set to `false` to skip Apollo and go straight to the LinkedIn fallback).
+**Review and release:** each person is a contact item with its own review. When every item is approved, one card asks you to allow the write. If one is not approved, nothing is written. The agent looks nobody up in the CRM, so a repeated run can prepare the same people again. Watch for people you already have.
 
-**API contract:** inputs are `accountId` (string, required), `titlePatterns` (array of strings), `maxContacts` (integer), and `apolloFirst` (boolean). Outputs are `contactIds` (array of CRM contact ids), `apolloHitCount` (integer), `webFallbackUsed` (boolean), and `failures` (array of `{name, error}` objects).
+**API contract:** inputs are `accountId` (string, required, the ID the CRM tools return for the company), `titlePatterns` (default `["founder", "CEO", "CTO"]`), `maxContacts` (default `3`, at most `5`) and `apolloFirst` (default `true`; `false` skips Apollo). Outputs are `contactIds` (IDs of the created contacts), `apolloHitCount`, `webFallbackUsed` and `failures` (a list of `{name, error}`).
 
-**Troubleshooting:** if Apollo returns zero results, verify the account has a domain name in your CRM — that domain drives the people-search query. Contacts without an email or LinkedIn URL are skipped and appear in `failures[]`. Re-running over the same account creates duplicates; dedup at the orchestrator level using `crm_contact_search`.
+**Troubleshooting:** if Apollo returns nobody, verify that the company has a domain name in your CRM. People without an email or LinkedIn URL are skipped and appear in `failures`.
 
-**Development:** the flow and the LLM instructions both live in `cinatra/oas.json` (the `discover` node's `data.system`). Run `node extension-kind-gate.mjs` at the repo root before publishing.
+**Development:** the flow and its instructions live in `cinatra/oas.json`. The tests need Node and jq. Run `node extension-kind-gate.mjs` at the repo root before publishing.
 
 ## Works with
 
@@ -22,7 +22,6 @@ Find the right people at a company you already have in your CRM. Point the agent
 - Discover decision-makers at a target account by job title
 - Use Apollo people-search as the primary source when the Apollo connector is connected
 - Fall back to a LinkedIn web search when Apollo is unavailable or returns no usable results
-- Require email or LinkedIn URL before persisting a contact; include Apollo person id when present
-- Save discovered people as contacts attached to the right account via the CRM facade
-- Return a structured summary of contact ids, Apollo hit count, fallback status, and per-contact failures
-- Cap contacts persisted per run at five regardless of the `maxContacts` input
+- Skip people without an email or LinkedIn URL
+- File up to five people per run as contact items for review
+- Create the released contacts at the right account

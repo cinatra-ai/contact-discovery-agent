@@ -20,7 +20,7 @@ const dataWires = oas.data_flow_connections
   .map((c) => `${c.source_node.$component_ref}.${c.source_output} > ${c.destination_node.$component_ref}.${c.destination_input}`)
   .sort();
 const controlWires = oas.control_flow_connections
-  .map((c) => `${c.from_node.$component_ref} > ${c.to_node.$component_ref}`)
+  .map((c) => `${c.from_node.$component_ref}${c.from_branch ? `[${c.from_branch}]` : ""} > ${c.to_node.$component_ref}`)
   .sort();
 
 // Every call to the application's model bridge, also inside a flow that another step runs.
@@ -71,17 +71,17 @@ test("the definition is an Agent Spec 26.1.0 flow that names this package", () =
   assert.equal(cinatra.packageName, pkg.name);
 });
 
-test("the flow asks for this model and nothing else", () => {
-  assert.deepEqual(cinatra.llm, { preferredProvider: "openai", preferredModel: "gpt-5.5" });
+test("the flow asks for this provider and names no model", () => {
+  assert.deepEqual(cinatra.llm, { preferredProvider: "openai" });
 });
 
 test("the flow declares no toolboxes", () => {
   assert.ok(!Object.hasOwn(cinatra, "toolboxes"), "metadata.cinatra.toolboxes is declared");
 });
 
-test("the model step calls the application's model bridge under this agent's id and names no skill path", () => {
+test("each model step calls the application's model bridge under this agent's id and names no skill path", () => {
   const calls = modelCalls(oas);
-  assert.deepEqual(calls.map((step) => step.id), ["discover"]);
+  assert.deepEqual(calls.map((step) => step.id), ["discover", "write_contact"]);
   for (const step of calls) {
     assert.equal(step, refs[step.id]);
     assert.equal(step.url, "{{CINATRA_BASE_URL}}/api/llm-bridge");
@@ -148,25 +148,61 @@ test("the contact ids the run ends on are strings", () => {
 
 test("the steps run in this order and hand on these values", () => {
   assert.deepEqual(controlWires, [
-    "discover > save_contact_pointers",
+    "all_failures > discovery_summary",
+    "contact_branch[default] > discovery_summary",
+    "contact_branch[found] > file_contact",
+    "contact_record > contact_branch",
+    "discover > record_input",
     "discovery_summary > end",
-    "save_contact_pointers > discovery_summary",
+    "failures_wrap > all_failures",
+    "file_contact > review_contact",
+    "record_input > contact_record",
+    "refuse_review > review_not_approved",
+    "review_answer_branch[approved] > write_contact",
+    "review_answer_branch[default] > refuse_review",
+    "review_answer_check > review_answer_branch",
+    "review_answer_wrap > review_answer_check",
+    "review_contact > review_answer_wrap",
+    "review_not_approved > end",
+    "save_contact_pointers > failures_wrap",
     "start > discover",
+    "write_contact > save_contact_pointers",
   ]);
   assert.deepEqual(dataWires, [
+    "all_failures.failures > discovery_summary.failures",
+    "all_failures.failures > end.failures",
+    "contact_record.content > file_contact.content",
+    "contact_record.verdict > contact_branch.verdict",
     "discover.apolloHitCount > end.apolloHitCount",
-    "discover.contactIds > discovery_summary.contactIds",
-    "discover.contactIds > end.contactIds",
-    "discover.crmContacts > save_contact_pointers.iterated_contact",
     "discover.failures > discovery_summary.failures",
     "discover.failures > end.failures",
+    "discover.failures > failures_wrap.searchFailures",
+    "discover.result > record_input.result",
     "discover.webFallbackUsed > discovery_summary.webFallbackUsed",
     "discover.webFallbackUsed > end.webFallbackUsed",
+    "failures_wrap.output > all_failures.text",
+    "file_contact.artifacts > failures_wrap.artifacts",
+    "file_contact.artifacts > review_answer_wrap.artifacts",
+    "file_contact.reviewTargets > review_contact.reviewTargets",
+    "record_input.output > contact_record.text",
+    "review_answer_check.targets > write_contact.targets",
+    "review_answer_check.verdict > review_answer_branch.verdict",
+    "review_answer_wrap.output > review_answer_check.text",
+    "review_contact.reviewDecision > review_answer_wrap.reviewDecision",
     "start.accountId > discover.accountId",
+    "start.accountId > record_input.accountId",
     "start.apolloFirst > discover.apolloFirst",
     "start.cinatra_run_id > discover.agent_run_id",
+    "start.cinatra_run_id > file_contact.cinatra_run_id",
+    "start.cinatra_run_id > refuse_review.cinatra_run_id",
     "start.cinatra_run_id > save_contact_pointers.iterated_agent_run_id",
+    "start.cinatra_run_id > write_contact.agent_run_id",
     "start.maxContacts > discover.maxContacts",
+    "start.maxContacts > record_input.maxContacts",
     "start.titlePatterns > discover.titlePatterns",
+    "write_contact.contactIds > discovery_summary.contactIds",
+    "write_contact.contactIds > end.contactIds",
+    "write_contact.crmContacts > save_contact_pointers.iterated_contact",
+    "write_contact.failures > failures_wrap.writeFailures",
   ]);
 });

@@ -1,5 +1,5 @@
 // cinatra#6464: the agent, not the CRM connector, saves the pointer of each CRM
-// record its discover step wrote. One MapNode over crmContacts.
+// record its write step wrote. One MapNode over crmContacts.
 //
 // The save runs in the pinned flow runtime as one objects_save call per record,
 // a failing call tried three times. A MapNode stops at the first record whose
@@ -16,8 +16,8 @@ const oas = JSON.parse(readFileSync(path.join(root, "cinatra/oas.json"), "utf8")
 const pkg = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8"));
 const refs = oas.$referenced_components;
 
-const STEP = "discover";
-const AFTER = "discovery_summary";
+const STEP = "write_contact";
+const AFTER = "failures_wrap";
 const SAVES = [{ mapId: "save_contact_pointers", output: "crmContacts", variable: "contact", kind: "contact" }];
 
 // The pointer the CRM connector saves today after each write (crm-connector,
@@ -29,7 +29,7 @@ const CONNECTOR_TYPE = {
 };
 const CONNECTOR_FIELDS = ["external_id", "name", "type"];
 
-const controlEdges = (oas.control_flow_connections ?? []).map((e) => [e.from_node.$component_ref, e.to_node.$component_ref]);
+const controlEdges = (oas.control_flow_connections ?? []).map((e) => [e.from_node.$component_ref, e.to_node.$component_ref, e.from_branch]);
 const hasControlEdge = (from, to) => controlEdges.some(([f, t]) => f === from && t === to);
 const dataEdges = (oas.data_flow_connections ?? []).map(
   (e) => `${e.source_node.$component_ref}.${e.source_output}->${e.destination_node.$component_ref}.${e.destination_input}`,
@@ -69,9 +69,10 @@ function bodyFor(step, variable, record, runId) {
  * step's answer from `answers`, and run each MapNode's one save step once per
  * item of its list, a failing save tried three times. A MapNode whose list is
  * missing fails the run, as the runtime does for an input with no value and no
- * default. `save(body)` answers whether the host saved the body.
+ * default. `save(body)` answers whether the host saved the body. At a branching
+ * step the walk takes the default branch when `found` is false, else the other.
  */
-function walk(inputs, answers, save) {
+function walk(inputs, answers, save, found = true) {
   const values = new Map();
   const start = refs[oas.start_node.$component_ref];
   for (const input of start.inputs) values.set(`${start.id}.${input.title}`, inputs[input.title] ?? input.default);
@@ -87,7 +88,7 @@ function walk(inputs, answers, save) {
   const sent = [];
   let at = start.id;
   for (;;) {
-    const next = controlEdges.filter(([from]) => from === at).map(([, to]) => to);
+    const next = controlEdges.filter(([from, , branch]) => from === at && (!branch || (branch !== "default") === found)).map(([, to]) => to);
     if (next.length === 0) return { state: "completed", sent };
     at = next[0];
     const node = refs[at];
@@ -201,28 +202,28 @@ test("the saves run after the step that writes the records, and before the run g
   assert.ok(!hasControlEdge(STEP, AFTER), `${STEP} still skips the saves`);
 });
 
-const system = refs.discover.data.system;
+const system = refs[STEP].data.system;
 const RUN = { cinatra_run_id: "run-1", accountId: "crm-account-1" };
 const CONTACTS = [1, 2, 3].map((n) => ({ id: `crm-contact-${n}`, name: `Contact ${n}` }));
 const answerWith = (crmContacts) => ({
-  discover: { contactIds: crmContacts.map((c) => c.id), apolloHitCount: crmContacts.length, webFallbackUsed: false, failures: [], crmContacts },
+  [STEP]: { contactIds: crmContacts.map((c) => c.id), failures: [], crmContacts },
 });
 
-test("an account that cannot be found: the step's own answer carries an empty crmContacts, so the run saves nothing and goes on", () => {
-  const step1 = system.slice(system.indexOf("### Step 1"), system.indexOf("### Step 2"));
+test("an account that cannot be found: the search step's own answer carries an empty result, so the run saves nothing and goes on", () => {
+  const search = refs.discover.data.system;
+  const step1 = search.slice(search.indexOf("### Step 1"), search.indexOf("### Step 2"));
   const answer = JSON.parse(step1.match(/```json\n([\s\S]*?)\n```/)[1]);
-  assert.deepEqual(answer.crmContacts, []);
-  const run = walk(RUN, { discover: answer }, store().save);
+  assert.deepEqual(JSON.parse(answer.result), []);
+  const run = walk(RUN, { discover: answer }, store().save, false);
   assert.equal(run.state, "completed");
   assert.deepEqual(run.sent, []);
 });
 
-test("the saved external_id is the id the CRM returned, never the Apollo or web candidate's", () => {
+test("the saved external_id is the id the CRM returned, never the item's", () => {
   assert.match(
     system,
-    /append `\{ id, name \}` of the returned `CrmContact` to `crmContacts\[\]`: the id and the name the CRM returned, never the id or name of the Apollo or web candidate/,
+    /append `\{ id, name \}` of the returned `CrmContact` to `crmContacts\[\]`: the id and the name the CRM returned, never the id of the item/,
   );
-  assert.doesNotMatch(system, /result\.id, name: result\.name/, "the instructions still take the candidate's id");
   // A web candidate has no id at all; the contact the CRM created for it has one.
   const host = store();
   const run = walk(RUN, answerWith([{ id: "crm-contact-from-web", name: "Ada Example" }]), host.save);
