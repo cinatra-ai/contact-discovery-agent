@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
+import { approval, runFlow } from "./flow-run.mjs";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const read = (rel) => JSON.parse(readFileSync(path.join(root, rel), "utf8"));
@@ -93,23 +94,28 @@ test("every required step input has a source on every path that reaches it", () 
   );
 });
 
-test("the run ends with the search failures on every path, and with the write failures too after a write", () => {
-  /** The steps of each path from the start to the end, with the last one that gives the end its failures. */
-  const given = {};
-  const sources = (oas.data_flow_connections ?? [])
-    .filter((e) => e.destination_node.$component_ref === "end" && e.destination_input === "failures")
-    .map((e) => `${e.source_node.$component_ref}.${e.source_output}`);
-  const walk = (id, last, path) => {
-    const own = sources.find((s) => s.startsWith(`${id}.`));
-    if (id === "end") given[path.at(-1)] = last;
-    else for (const { to } of controlEdges.filter((e) => e.from === id)) walk(to, own ?? last, [...path, id]);
-  };
-  walk(oas.start_node.$component_ref, undefined, []);
-  assert.deepEqual(given, {
-    no_contact: "discover.failures",
-    review_not_approved: "discover.failures",
-    discovery_summary: "result.failures",
+test("each path to the end keeps the search failures, and the one through the write keeps the write failures too", () => {
+  const search = [{ name: "Ada", error: "lookup failed" }];
+  const failed = [{ name: "Bo", error: "refused" }];
+  const person = { sourceProvider: "web", fullName: "Bo", email: "bo@example.org", original: { url: "https://example.org" } };
+  const run = (found, decide) => runFlow({ accountId: "crm:hub:team:1", cinatra_run_id: "run-1" }, (step, given) => {
+    if (step === "discover") return { result: JSON.stringify(found), apolloHitCount: 0, webFallbackUsed: true, failures: search };
+    if (step === "file_contact") {
+      const pin = { artifactId: "item", representationRevisionId: "revision" };
+      return { artifacts: [{ ...pin, recordId: "", title: "Bo" }], reviewTargets: JSON.stringify([pin]) };
+    }
+    if (step === "review_contact") return { reviewDecision: decide(given.reviewTargets) };
+    if (step === "write_contact") return { written: [], failures: failed };
+    assert.ok(["insert_original", "refuse_review"].includes(step), step);
   });
+  const ends = [run([], null), run([person], () => ""), run([person], approval)];
+  assert.deepEqual(ends.map((r) => [r.state, r.trace.at(-2), r.outputs?.failures]), [
+    ["completed", "no_contact", search],
+    ["completed", "review_not_approved", search],
+    ["completed", "discovery_summary", [...search, ...failed]],
+  ]);
+  // These are all the steps that lead to the end. A declined release is none of them: the host stops the run at the write step.
+  assert.deepEqual(controlEdges.filter((e) => e.to === "end").map((e) => e.from).sort(), ["discovery_summary", "no_contact", "review_not_approved"]);
 });
 
 // ---------------------------------------------------------------------------

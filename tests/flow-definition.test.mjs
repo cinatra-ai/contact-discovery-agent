@@ -223,3 +223,16 @@ test("the flow has these connections and no others", () => {
     "write_contact.written > contact_written.written",
   ]);
 });
+
+test("every pattern of the flow programs is held to the whole text, and one check reads the CRM IDs", () => {
+  const programs = Object.values(refs).flatMap((step) => Object.values(step.output_values ?? {}));
+  const patterns = programs.flatMap((program) =>
+    [...program.matchAll(/\b(?:test|match|capture|scan|split|splits|sub|gsub)\("((?:[^"\\]|\\.)*)"/g)].map((m) => m[1]));
+  assert.ok(patterns.length > 5);
+  // `$` also stands before a last line break; outside a character class neither anchor may be used.
+  for (const pattern of patterns) assert.doesNotMatch(pattern.replace(/\[[^\]]*\]/g, ""), /[$^]/, pattern);
+  const checks = programs.filter((program) => program.includes("crm:")).map((program) => program.match(/^def hex: .*?def identity: [^;]*;/)?.[0]);
+  assert.equal(checks.length, 7);
+  assert.equal(new Set(checks).size, 1, "a step reads a CRM ID in its own way");
+  assert.ok(checks[0]);
+});

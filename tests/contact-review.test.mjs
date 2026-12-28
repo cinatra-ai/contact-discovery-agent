@@ -104,11 +104,22 @@ test("one review must approve the complete set of distinct filed items", () => {
     "", "invalid", JSON.stringify({ ...JSON.parse(answer()), approved: false }), answer({ decision: "rejected" }), answer({ envelopeVersion: 2 }),
     answer({ targets: targets.slice(1) }), answer({ targets: [targets[1], ...targets.slice(1)] }),
     answer({ targets: [{ ...targets[0], artifactId: "another" }, ...targets.slice(1)] }),
-    answer({ targets: [{ ...targets[0], representationRevisionId: " " }, ...targets.slice(1)] }),
+    ...[" ", "approved-0\n", "\napproved-0", "approved 0"].map((representationRevisionId) =>
+      answer({ targets: [{ ...targets[0], representationRevisionId }, ...targets.slice(1)] })),
   ]) {
     const result = check(bad);
     assert.equal(next("review_answer_branch", result.verdict), "refuse_review");
     assert.deepEqual(JSON.parse(result.targets), []);
+  }
+});
+
+test("a review with a broken CRM ID, or with one record twice, is refused", () => {
+  const verdict = (recordId) => extract(steps.review_answer_check, {
+    answer: answer(), artifacts: artifacts.map((item, i) => (i === 0 ? { ...item, recordId } : item)),
+  }).verdict;
+  assert.equal(verdict("crm:p:w:3"), "approved");
+  for (const bad of ["crm:p:w:1", "crm:p:w:%31", "crm:p:%77:1", "crm:p:w:%GG", "crm:p:w:%C1%81", "crm:p:w:3\n", "3", null]) {
+    assert.equal(verdict(bad), "refused", JSON.stringify(bad));
   }
 });
 
@@ -196,6 +207,11 @@ test("a person found twice is filed once, and the CRM contact is the one that st
   const linked = (i, linkedinUrl) => ({ ...person(i), linkedinUrl });
   const profile = "https://www.linkedin.com/in/a";
   assert.deepEqual(titles([linked(1, profile), linked(2, "https://linkedin.com/in/A/?trk=1#top"), linked(3, profile + "/de"), linked(4, "https://www.linkedin.com/in/ab")]), ["Person 1", "Person 4"]);
+  const named = ["https://linkedin.com/in/j%C3%BCrgen-m", "https://de.linkedin.com/in/j%c3%bcrgen-m/", "linkedin.com/in/Jürgen-M"].map((url, i) => linked(i + 1, url));
+  assert.deepEqual(titles(named), ["Person 1"]);
+  assert.deepEqual(titles([linked(1, profile + "%GG"), linked(2, profile + "%C1%81"), linked(3, profile + "a")]), ["Person 1", "Person 2", "Person 3"]);
+  // The CRM lookup is a model step: its instructions state the same rule.
+  assert.match(steps.discover.data.system, /Match only a unique email or LinkedIn address at this account\. Two emails are the same without regard to case and outer spaces\. Two linkedin\.com\/in\/ addresses are the same when the name after \/in\/ is the same, without regard to case, country host, percent encoding, query and fragment\. Any other address must be identical\./);
   // Any other link counts as a whole: its query can say who the person is.
   const views = ["123", "456", "123"].map((id, i) => linked(i + 1, "https://www.linkedin.com/profile/view?id=" + id));
   assert.deepEqual(titles(views), ["Person 1", "Person 2"]);
@@ -204,7 +220,7 @@ test("a person found twice is filed once, and the CRM contact is the one that st
   assert.deepEqual(titles(forms), ["Person 1"]);
   assert.deepEqual(titles([forms[0], { ...forms[1], sourceProvider: "crm", original: { id: "crm:p:w:2" } }]), ["Person 2"]);
   // Two rows of the CRM that share an email, a profile or the ID are one contact too: the first one stays.
-  for (const other of [crm, { ...crm, original: { id: "crm:p:w:4" } }, { ...crm, email: "4@example.org" }]) {
+  for (const other of [crm, { ...crm, original: { id: "crm:p:w:4" } }, { ...crm, email: "4@example.org" }, { ...crm, email: "4@example.org", original: { id: "crm:p:%77:%33" } }]) {
     assert.deepEqual(titles([crm, { ...other, fullName: "Person 4" }]), ["Person 3"]);
   }
   // One result can tie two others together, wherever it stands in the list.
