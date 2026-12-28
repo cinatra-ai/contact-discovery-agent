@@ -116,13 +116,14 @@ function renderWith(value, scope) {
     : value;
 }
 
-/** The host's pointer rows: one per type and external id. */
+/** The host's pointer rows: one per type, CRM, workspace and external id, as the host's identity rule has it. */
 function store() {
   const rows = new Map();
   return {
     rows,
     save: (body) => {
-      rows.set(`${body.input.typeHint}|${body.input.rawData.external_id}`, body.input.rawData);
+      const { external_source, external_workspace, external_id } = body.input.rawData;
+      rows.set(JSON.stringify([body.input.typeHint, external_source, external_workspace, external_id]), body.input.rawData);
       return true;
     },
   };
@@ -229,10 +230,17 @@ test("a save that fails three times stops the list; walking the same contacts ag
   const first = walk(RUN, answerWith(CONTACTS), flaky);
   assert.equal(first.state, "failed");
   assert.deepEqual(first.sent.map((b) => b.input.rawData.external_id), [CONTACTS[0].id, CONTACTS[1].id, CONTACTS[1].id, CONTACTS[1].id]);
-  assert.deepEqual([...host.rows.keys()].map((k) => k.split("|")[1]), [CONTACTS[0].id]);
+  assert.deepEqual([...host.rows.values()].map((r) => r.external_id), [CONTACTS[0].id]);
 
   for (const runId of ["run-2", "run-3"]) {
     assert.equal(walk({ ...RUN, cinatra_run_id: runId }, answerWith(CONTACTS), host.save).state, "completed");
   }
-  assert.deepEqual([...host.rows.keys()].map((k) => k.split("|")[1]).sort(), CONTACTS.map((c) => c.id));
+  assert.deepEqual([...host.rows.values()].map((r) => r.external_id).sort(), CONTACTS.map((c) => c.id));
+});
+
+test("the same record ID in two CRM workspaces gives two pointers", () => {
+  const host = store();
+  const written = ["team a", "team b"].map((workspace) => ({ ...CONTACTS[0], workspace }));
+  assert.equal(walk(RUN, answerWith(written), host.save).state, "completed");
+  assert.deepEqual([...host.rows.values()].map((r) => [r.external_workspace, r.external_id]), [["team a", CONTACTS[0].id], ["team b", CONTACTS[0].id]]);
 });
