@@ -17,7 +17,9 @@ const controlEdges = (oas.control_flow_connections ?? []).map((e) => ({
 }));
 const outsideComment = (message) => String(message ?? "").replace(/\{#[\s\S]*?#\}/g, "");
 
-const FAILURE_CODES = ["account_not_found", "no_dedup_key", "no_org_match", "no_web_result", "not_connected"];
+const SEARCH_CODES = ["account_not_found", "ambiguous", "crm_id_in_result", "no_dedup_key", "no_org_match", "no_web_result", "not_connected"];
+// The codes that the flow itself gives to a result it leaves out.
+const FLOW_CODES = ["crm_id_in_result", "no_dedup_key", "no_name", "other_company", "over_the_limit", "unreadable_crm_id", "unreadable_result"];
 
 // One sentence for each problem, the same after an empty search and after a write.
 const REASONS =
@@ -26,6 +28,13 @@ const REASONS =
   "{% elif f.error == 'no_org_match' %} Apollo found no company of this name." +
   "{% elif f.error == 'no_web_result' %} A web search found no profile for the job title {{ f.name }}." +
   "{% elif f.error == 'no_dedup_key' %} {{ f.name }} was found but has no email address or profile link to save." +
+  "{% elif f.error == 'ambiguous' %} More than one contact in the CRM matches {{ f.name }}, so none was used." +
+  "{% elif f.error == 'other_company' %} {{ f.name }} is already in the CRM, but not at this company." +
+  "{% elif f.error == 'over_the_limit' %} {{ f.name }} was found too, but the maximum was reached." +
+  "{% elif f.error == 'crm_id_in_result' %} {{ f.name }} was left out, because the search result holds an ID of the CRM." +
+  "{% elif f.error == 'no_name' %} {{ f.name }} was left out, because the search result names no person." +
+  "{% elif f.error == 'unreadable_crm_id' %} {{ f.name }} was left out, because the CRM gave no ID that can be read." +
+  "{% elif f.error == 'unreadable_result' %} {{ f.name }} was left out, because the search result could not be read." +
   "{% else %} A search or a save for {{ f.name }} did not succeed.{% endif %}" +
   "{% endfor %}";
 
@@ -88,9 +97,12 @@ test("each ending uses a plain sentence", () => {
 
 test("every failure code the search step names reaches a plain sentence", () => {
   const named = new Set([...refs.discover.data.system.matchAll(/\berror:\s*"([a-z_]+)"/g)].map((m) => m[1]));
-  assert.deepEqual([...named].sort(), FAILURE_CODES);
+  assert.deepEqual([...named].sort(), SEARCH_CODES);
+  const program = refs.contact_record.output_values.failures;
+  const given = new Set([...program.matchAll(/(?:then|error:) "([a-z_]+)"/g)].map((m) => m[1]));
+  assert.deepEqual([...given].sort(), FLOW_CODES);
   const spoken = new Set([...outsideComment(refs.no_contact.message).matchAll(/\.error == '([a-z_]+)'/g)].map((m) => m[1]));
-  assert.deepEqual([...spoken].sort(), FAILURE_CODES);
+  assert.deepEqual([...spoken].sort(), [...new Set([...SEARCH_CODES, ...FLOW_CODES])].sort());
   for (const { message } of [refs.no_contact, refs.discovery_summary]) {
     const rendered = outsideComment(message);
     assert.match(rendered, /\{% else %\}[^{]*\{\{ f\.name \}\}[^{]*\{% endif %\}\{% endfor %\}/);
