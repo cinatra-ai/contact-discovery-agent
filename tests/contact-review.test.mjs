@@ -389,6 +389,11 @@ test("a person who matches two contacts at the company is not written to one of 
     const { verdict, failures } = prepare(people);
     assert.deepEqual([verdict, failures.map((f) => f.error)], ["empty", ["ambiguous"]]);
   }
+  // The second contact counts also when the search copied nothing but its row, and named or not.
+  for (const fullName of ["Person 2", null]) {
+    const row = { fullName, sourceProvider: "crm", original: { ...inCrm("crm:p:w:2"), linkedinUrl: profile } };
+    assert.deepEqual(prepare([found, byEmail, row]).failures, [{ name: "Person 1", error: "ambiguous" }]);
+  }
   // Two forms of one ID are one contact.
   assert.equal(prepare([found, byEmail, { ...byLink, original: inCrm("crm:p:%77:1") }]).verdict, "found");
 });
@@ -401,6 +406,12 @@ test("the contact of the CRM is known by its own row, whatever the search copied
     const { verdict, failures } = prepare([row, found]);
     assert.deepEqual([verdict, failures], ["empty", [{ name: "Person 1", error: "other_company" }]]);
   }
+});
+
+test("a contact of the company whose keys stand only in its own row is updated", () => {
+  const row = { fullName: "Person 1", sourceProvider: "crm", original: { ...inCrm("crm:p:w:1"), email: "1@example.org" } };
+  const { content, failures } = prepare([person(1), row]);
+  assert.deepEqual([JSON.parse(content).map((c) => c.recordId), failures], [["crm:p:w:1"], []]);
 });
 
 test("the item holds every field that the search gave", () => {
