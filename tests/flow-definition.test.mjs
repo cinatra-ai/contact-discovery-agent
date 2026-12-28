@@ -189,6 +189,7 @@ test("the flow has these connections and no others", () => {
     "discover.failures > result_wrap.searchFailures",
     "discover.result > record_input.result",
     "discover.webFallbackUsed > end.webFallbackUsed",
+    "file_contact.artifacts > result_wrap.artifacts",
     "file_contact.artifacts > review_answer_wrap.artifacts",
     "file_contact.artifacts > review_target.artifacts",
     "file_contact.reviewTargets > review_contact.reviewTargets",

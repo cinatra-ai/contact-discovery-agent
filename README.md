@@ -6,7 +6,7 @@ Each match becomes a Contact item for this run. The agent keeps the original res
 
 Review all contacts together. Rejecting the review leaves the CRM unchanged. After approval, check the pinned revisions on the publish card.
 
-**Allow** releases the contacts on that card. The connector reads every value from each released revision: the name, email, job title and LinkedIn URL, the ID of a contact that is already in the CRM and the ID of the company. The agent saves a pointer for each confirmed write. If the CRM confirms more contacts than you released, the run stops and saves no pointer. **Do not allow** stops the run before that card’s writes.
+**Allow** releases the contacts on that card. The connector reads every value from each released revision: the name, email, job title and LinkedIn URL, the ID of a contact that is already in the CRM and the ID of the company. The agent saves a pointer for each confirmed write. If the CRM confirms more contacts than you released, the run stops and saves no pointer. The CRM then already holds the contacts that were written. **Do not allow** stops the run before that card’s writes.
 
 **Install.** Add `@cinatra-ai/contact-discovery-agent` with `@cinatra-ai/crm-artifacts` (^0.1.1) and `@cinatra-ai/crm-connector` (^0.1.7), and connect a CRM. Apollo is optional.
 

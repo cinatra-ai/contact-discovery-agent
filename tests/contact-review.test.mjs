@@ -169,8 +169,12 @@ test("a contact from Apollo or the web whose row holds a CRM ID is not filed", (
     for (const more of [{ id }, { phone: id }, { ids: [[id]] }, { people: { [id]: true } }]) {
       assert.equal(prepare([{ ...person(1), sourceProvider, ...more }]).verdict, "empty", JSON.stringify(more));
     }
-    // Numbers, other names and the ID of the account that was searched are no contact of the CRM.
-    const free = { id: 42, ids: [[42, null, true]], crm: { workspace: 42 }, account: accountId, text: JSON.stringify({ accountId }), about: "crm: sales: service: support" };
+    // An ID does not say whether it is of a contact or of an account, so the ID of the searched account is no exception.
+    for (const original of [{ id: accountId }, { account: accountId }, { text: JSON.stringify({ accountId }) }]) {
+      assert.equal(prepare([{ ...person(1), sourceProvider, original }]).verdict, "empty", JSON.stringify(original));
+    }
+    // Numbers and other names are no CRM ID.
+    const free = { id: 42, ids: [[42, null, true]], crm: { workspace: 42 }, about: "crm: sales: service: support" };
     assert.equal(prepare([{ ...person(1), sourceProvider, original: free }]).verdict, "found");
   }
 });
@@ -181,7 +185,7 @@ test("one card pairs each approved revision with its contact even when review re
   const release = extract(steps.release_targets, JSON.parse(approved.targets));
   assert.deepEqual(release, {
     targets,
-    contacts: artifacts.map(({ artifactId, title, recordId }) => ({ artifactId, name: title, update: recordId !== "" })),
+    contacts: artifacts.map(({ artifactId, recordId }) => ({ artifactId, update: recordId !== "" })),
     expected: targets.length,
     wasMerged: false,
   });
@@ -196,8 +200,19 @@ test("one card pairs each approved revision with its contact even when review re
   assert.deepEqual(meta.publishRows, [
     { kind: "artifacts", label: "Contacts", input: "targets" },
   ]);
-  // No CRM ID reaches the step: the item holds it, and the host reads it from there.
-  assert.deepEqual(step.inputs.map((i) => i.title), ["targets", "contacts", "agent_run_id"]);
+  // No CRM ID reaches the step: the item holds it, and the host reads it from there. The step gets the IDs the host
+  // gave the filed items and their versions, one flag per item and the ID of the run, but no text of the search.
+  const text = { type: "string" };
+  assert.deepEqual(step.inputs, [
+    { title: "targets", type: "array", items: { type: "object", properties: { artifactId: text, representationRevisionId: text }, required: ["artifactId", "representationRevisionId"] } },
+    { title: "contacts", type: "array", items: { type: "object", properties: { artifactId: text, update: { type: "boolean" } }, required: ["artifactId", "update"] } },
+    { title: "agent_run_id", type: "string" },
+  ]);
+  const named = artifacts.map((item) => ({ ...item, title: "Ada (crm:p:w:7)" }));
+  const checked = JSON.parse(extract(steps.review_answer_check, { answer: answer(), artifacts: named }).targets);
+  assert.deepEqual(checked, targets.map((target, i) => ({ ...target, recordId: artifacts[i].recordId })));
+  const passed = extract(steps.release_targets, checked);
+  assert.deepEqual(passed, { ...release, targets });
   assert.deepEqual(step.inputs[1], steps.release_targets.outputs.find((o) => o.title === "contacts"));
   assert.doesNotMatch(JSON.stringify([release.contacts, step.data]), /recordId|accountId|crm:p:w/);
   assert.equal(steps.save_contact_pointers.subflow.$component_ref, "save_one_contact");
@@ -220,18 +235,22 @@ test("five existing contacts keep their CRM IDs in their items and are updates",
   const release = extract(steps.release_targets, JSON.parse(checked.targets));
   assert.deepEqual(release.targets, pins);
   assert.equal(release.wasMerged, true);
-  assert.deepEqual(release.contacts, pins.map(({ artifactId }, i) => ({ artifactId, name: people[i].fullName, update: true })));
+  assert.deepEqual(release.contacts, pins.map(({ artifactId }) => ({ artifactId, update: true })));
 });
 
 test("the result preserves scoped IDs and both search and write failures", () => {
   const search = { name: "Apollo", error: "not `connected`" };
-  const failed = { name: "Pat", error: "unconfirmed" };
-  const values = { searchFailures: [search], contactIds: ["crm:p:w:a", "crm:p:w:b"], failures: [failed] };
+  const failed = [{ artifactId: "b", error: "unconfirmed" }, { artifactId: "of no item", error: "refused" }];
+  const artifacts = [{ artifactId: "a", title: "Ada" }, { artifactId: "b", title: "Pat `P`" }];
+  const values = { searchFailures: [search], contactIds: ["crm:p:w:a", "crm:p:w:b"], failures: failed, artifacts };
   // The text that the first step writes from its template is what the second step reads.
   const text = steps.result_wrap.template.replace(/\{\{ (\w+) \| tojson \| replace\('`', '\\\\u0060'\) \}\}/g,
     (_, name) => JSON.stringify(values[name]).replaceAll("`", "\\u0060"));
   assert.doesNotMatch(text, /\{\{|`/);
-  assert.deepEqual(extract(steps.result, JSON.parse(text)), { contactIds: values.contactIds, failures: [search, failed] });
+  assert.deepEqual(extract(steps.result, JSON.parse(text)), { contactIds: values.contactIds,
+    // The write step knows no names: the flow puts them back from the filed items.
+    failures: [search, { name: "Pat `P`", error: "unconfirmed" }, { name: "of no item", error: "refused" }],
+  });
 });
 
 test("a person found twice is filed once, and the CRM contact is the one that stays", () => {
@@ -299,7 +318,7 @@ test("the fixed texts carry every value as JSON, without a backtick", () => {
     record_input: String.raw`{ "result": {{ result | tojson | replace('` + "`" + String.raw`', '\\u0060') }}, "accountId": {{ accountId | tojson | replace('` + "`" + String.raw`', '\\u0060') }}, "limit": {{ maxContacts | tojson | replace('` + "`" + String.raw`', '\\u0060') }} }`,
     review_target: String.raw`{"artifacts": {{ artifacts | tojson | replace('` + "`" + String.raw`', '\\u0060') }}, "originals": {{ originals | tojson | replace('` + "`" + String.raw`', '\\u0060') }}}`,
     review_answer_wrap: String.raw`{"answer": {{ reviewDecision | tojson | replace('` + "`" + String.raw`', '\\u0060') }}, "artifacts": {{ artifacts | tojson | replace('` + "`" + String.raw`', '\\u0060') }}}`,
-    result_wrap: String.raw`{"searchFailures": {{ searchFailures | tojson | replace('` + "`" + String.raw`', '\\u0060') }}, "contacts": {{ contactIds | tojson | replace('` + "`" + String.raw`', '\\u0060') }}, "failures": {{ failures | tojson | replace('` + "`" + String.raw`', '\\u0060') }}}`,
+    result_wrap: String.raw`{"searchFailures": {{ searchFailures | tojson | replace('` + "`" + String.raw`', '\\u0060') }}, "contacts": {{ contactIds | tojson | replace('` + "`" + String.raw`', '\\u0060') }}, "failures": {{ failures | tojson | replace('` + "`" + String.raw`', '\\u0060') }}, "artifacts": {{ artifacts | tojson | replace('` + "`" + String.raw`', '\\u0060') }}}`,
   });
 });
 
