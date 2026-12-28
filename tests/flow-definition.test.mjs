@@ -305,12 +305,18 @@ test("the flow programs use these patterns and no others, and each check of a va
   }
 });
 
-test("only the people from Apollo who are kept count as hits, so the web search is not skipped for people who are left out", () => {
+test("the search step counts the Apollo hits before the web search and leaves people out after it", () => {
   const { system } = refs.discover.data;
   const at = (text) => { assert.equal(system.split(text).length, 2, text); return system.indexOf(text); };
-  const count = at("apolloHitCount is the number of people from Apollo who are not left out by the rules below.");
-  assert.ok(count < at("When it is zero, also because Apollo was not searched, set webFallbackUsed and use web_search"));
-  assert.ok(count < at("Leave a person out who has neither an email nor a LinkedIn profile URL"));
+  // A hit without a usable field does not skip the web search, and a person whom that search completes is not reported as left out.
+  const order = [
+    "apolloHitCount is the number of people from Apollo whom the rules below would keep before any web search, and it does not change afterwards.",
+    "When it is zero, also because Apollo was not searched, set webFallbackUsed and use web_search",
+    "until the web search itself has found the maximum number of people. For a searched title without a profile report",
+    "After the last search, when several results are the same person, combine what they say.",
+    "Only then leave a person out who has neither an email nor a LinkedIn profile URL",
+  ].map(at);
+  assert.deepEqual(order, [...order].sort((a, b) => a - b));
 });
 
 test("the programs of one step check their input in the same words and differ only in what they give", () => {
