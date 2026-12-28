@@ -271,15 +271,16 @@ test("every call that takes a pattern is found, however it is written", () => {
 
 test("the flow programs use these patterns and no others, and each check of a value is held to the whole text", () => {
   // The flow has them as jq text, so each backslash stands twice.
-  const CRM_ID = String.raw`\\Acrm:[^:\\s]+:[^:\\s]*:[^:\\s]+\\z`;
+  // The form of an ID has one definition: a value is an ID when it is of this form as a whole, and an outside
+  // result holds one when any of its texts has this form somewhere.
+  const WHOLE_ID = String.raw`code: "\\A" + crmForm + "\\z"`;
+  const ID_INSIDE = "code: crmForm";
   const UTF8 = String.raw`\\A([^%]|%[0-7][0-9a-f]|%(c[2-9a-f]|d[0-9a-f])%[89ab][0-9a-f]|%e0%[ab][0-9a-f]%[89ab][0-9a-f]|%e[1-9a-cef](%[89ab][0-9a-f]){2}|%ed%[89][0-9a-f]%[89ab][0-9a-f]|%f0%[9ab][0-9a-f](%[89ab][0-9a-f]){2}|%f[1-3](%[89ab][0-9a-f]){3}|%f4%8[0-9a-f](%[89ab][0-9a-f]){2})*\\z`;
   const NOT_BLANK = String.raw`\\S`;
-  // An ID anywhere in a text, in the letters the CRM connector writes it with.
-  const CRM_ID_INSIDE = String.raw`crm:[\\w.!~*'()%-]+:[\\w.!~*'()%-]*:[\\w.!~*'()%-]+`;
   // One check reads the CRM IDs in every program: the escapes of an ID and what is decoded, then the form.
-  const ID = ["(?<s>(%[0-9A-Fa-f]{2})+)", "%(..)", UTF8, CRM_ID, ":"];
+  const ID = ["(?<s>(%[0-9A-Fa-f]{2})+)", "%(..)", UTF8, WHOLE_ID, ":"];
   const TRIM = String.raw`\\A\\s+|\\s+\\z`;
-  const PROFILE = String.raw`\\A(https?://)?([a-z]{2,3}\\.)?linkedin\\.com/in/(?<name>[^/?#]+)`;
+  const PROFILE = String.raw`\\A((https?:)?//)?([a-z]{2,3}\\.)?linkedin\\.com/in/(?<name>[^/?#]+)`;
   // Each program for itself, in the order it has them.
   const patterns = {};
   for (const [id, step] of Object.entries(refs)) {
@@ -288,13 +289,30 @@ test("the flow programs use these patterns and no others, and each check of a va
       if (found.length > 0) patterns[`${id}.${title}`] = found;
     }
   }
-  const search = [...ID, CRM_ID_INSIDE, NOT_BLANK, TRIM, TRIM, PROFILE];
+  const search = [...ID, ID_INSIDE, NOT_BLANK, TRIM, TRIM, PROFILE];
   const review = [...ID, String.raw`\\A\\S+\\z`, NOT_BLANK];
   assert.deepEqual(patterns, {
     "contact_record.verdict": search, "contact_record.content": search, "contact_record.originals": search,
     "review_answer_check.verdict": review, "review_answer_check.targets": review,
     "contact_pointers.contactIds": ID, "contact_pointers.crmContacts": ID,
   });
+});
+
+test("every program that reads an ID of the CRM has the one definition of its form", () => {
+  const definition = String.raw`def crmForm: "crm:[^:\\s]+:[^:\\s]*:[^:\\s]+"; def scoped: type == "string" and test("\\A" + crmForm + "\\z") and utf8; `;
+  const readers = [];
+  for (const [id, step] of Object.entries(refs)) {
+    for (const [title, program] of Object.entries(step.output_values ?? {})) {
+      if (!/crm:|crmForm|scoped|crmIds/.test(program)) continue;
+      readers.push(`${id}.${title}`);
+      assert.equal(program.split(definition).length, 2, `${id}.${title}`);
+      assert.doesNotMatch(program.replace(definition, ""), /crm:|def (crmForm|scoped)\b/, `${id}.${title}`);
+    }
+  }
+  assert.deepEqual(readers, [
+    "contact_record.verdict", "contact_record.content", "contact_record.originals",
+    "review_answer_check.verdict", "review_answer_check.targets", "contact_pointers.contactIds", "contact_pointers.crmContacts",
+  ]);
 });
 
 test("the programs of one step check their input in the same words and differ only in what they give", () => {

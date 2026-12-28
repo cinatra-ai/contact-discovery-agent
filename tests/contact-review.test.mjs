@@ -160,7 +160,9 @@ test("a contact from Apollo or the web whose row holds a CRM ID is not filed", (
   for (const sourceProvider of ["apollo", "web"]) {
     for (const original of [{ id }, { person: { ids: [id] } }, { id: ` ${id}\n` }, { people: { [id]: { name: "Ada" } } }, { [` ${id}\n`]: null }, { hits: [[{ [id]: 1 }], [[id]]] },
       // The CRM connector also gives its answer as JSON inside a text.
-      { content: [{ type: "text", text: JSON.stringify({ contacts: [{ id }] }) }] }, { text: JSON.stringify({ text: JSON.stringify([{ id }]) }) }, { text: `See ${id}, please.` }]) {
+      { content: [{ type: "text", text: JSON.stringify({ contacts: [{ id }] }) }] }, { text: JSON.stringify({ text: JSON.stringify([{ id }]) }) }, { text: `See ${id}, please.` },
+      // Every ID that the pointer step accepts is found here too.
+      { id: "crm:p:team/a:7" }, { id: "crm:p::7" }, { text: JSON.stringify({ id: "crm:hüb:Team \"A\":7".replaceAll(" ", "+") }) }]) {
       const records = prepare([{ ...person(1), sourceProvider, original }, person(2)]);
       assert.deepEqual(JSON.parse(records.content).map((m) => m.title), ["Person 2"]);
       assert.equal(records.originals.length, 1);
@@ -279,7 +281,7 @@ test("a person found twice is filed once, and the CRM contact is the one that st
   const views = ["123", "456", "123"].map((id, i) => linked(i + 1, "https://www.linkedin.com/profile/view?id=" + id));
   assert.deepEqual(titles(views), ["Person 1", "Person 2"]);
   assert.deepEqual(titles([linked(1, "https://example.com/in/a"), linked(2, "https://example.com/in/A"), linked(3, "https://example.com/in/a?x=1")]), ["Person 1", "Person 2", "Person 3"]);
-  const forms = ["http://de.linkedin.com/in/a", "https://www.linkedin.com/in/a", "https://linkedin.com/in/a/", "HTTPS://WWW.LinkedIn.com/in/a"].map((url, i) => linked(i + 1, url));
+  const forms = ["http://de.linkedin.com/in/a", "https://www.linkedin.com/in/a", "https://linkedin.com/in/a/", "HTTPS://WWW.LinkedIn.com/in/a", "//www.linkedin.com/in/a"].map((url, i) => linked(i + 1, url));
   assert.deepEqual(titles(forms), ["Person 1"]);
   assert.deepEqual(titles([forms[0], { ...forms[1], sourceProvider: "crm", original: { id: "crm:p:w:2" } }]), ["Person 2"]);
   // Two rows of the CRM that share an email, a profile or the ID are one contact too: the first one stays.

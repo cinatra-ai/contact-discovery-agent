@@ -17,6 +17,13 @@ const controlEdges = (oas.control_flow_connections ?? []).map((e) => ({
 }));
 const outsideComment = (message) => String(message ?? "").replace(/\{#[\s\S]*?#\}/g, "");
 
+test("each of the three endings is a message to the person", () => {
+  assert.deepEqual(nodesOfType("OutputMessageNode").map((node) => node.id).sort(), ["discovery_summary", "no_contact", "review_not_approved"]);
+  assert.deepEqual(refs.discovery_summary.inputs, [{"title": "contactIds", "type": "array", "json_schema": {"items": {"type": "string"}}}, {"title": "wasMerged", "type": "boolean"}, {"title": "expected", "type": "integer"}]);
+  assert.equal(refs.discovery_summary.metadata.cinatra.purpose, "plain-language-contact-discovery-ending");
+  assert.ok(refs.discovery_summary.message.startsWith("{# pyagentspec-input-hint: {{ contactIds }} {{ wasMerged }} {{ expected }} #}{% if "));
+});
+
 test("each ending uses a plain sentence", () => {
   assert.equal(refs.no_contact.message, "No contact was found.");
   assert.equal(refs.refuse_review.data.tool, "run_refuse");

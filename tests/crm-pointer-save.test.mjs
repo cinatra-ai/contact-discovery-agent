@@ -81,6 +81,7 @@ test("each pointer has the decoded parts of the ID the CRM returned", () => {
   for (const [id, name, [provider, workspace, record]] of [
     ["crm:hub%3Aeu:team%20a:42%2F7", "Ada `Example`", ["hub:eu", "team a", "42/7"]],
     ["crm:hub::9", "", ["hub", "", "9"]],
+    ["crm:p:team/a:7", "Bo", ["p", "team/a", "7"]],
     ["crm:hub:M%C3%BCnchen%20%E2%82%AC%F0%9F%98%80:a%253Ab", "Bo", ["hub", "München €😀", "a%3Ab"]],
     ...whole.flatMap((text) => [encodeURIComponent(text), encodeURIComponent(text).toLowerCase()].map((part) => [`crm:hub:team:${part}`, "Bo", ["hub", "team", text]])),
   ]) {
