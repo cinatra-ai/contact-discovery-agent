@@ -6,7 +6,7 @@ Each person becomes a Contact item. The original result stays in the CRM artifac
 
 **Repeated runs.** The agent does not look people up in the CRM. A repeated search over the same account can prepare the same people again, and releasing them creates duplicates. You see every item before it is written, so watch for people you already have.
 
-Review all contacts together. Rejecting the review leaves the CRM unchanged. After approval, check the pinned revisions on the publish card.
+Review each contact. Unless every contact is approved, the CRM stays unchanged. After approval, check the pinned revisions on the publish card.
 
 **Allow** releases the contacts on that card. The connector reads every value from each released revision: the name, email, job title, LinkedIn URL and the ID of the company. The agent saves a pointer for each confirmed write. If the CRM confirms more contacts than you released, the run stops and saves no pointer. The CRM then already holds the contacts that were written. **Do not allow** stops the run before that card’s writes.
 

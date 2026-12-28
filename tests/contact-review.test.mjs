@@ -117,21 +117,28 @@ test("each contact has its own record and original, up to the requested limit or
 const artifacts = [0, 1, 2, 3].map((i) => ({ artifactId: "item-" + i, representationRevisionId: "before-" + i, title: person(i).fullName }));
 const targets = artifacts.map(({ artifactId }, i) => ({ artifactId, representationRevisionId: "approved-" + i }));
 const check = (answer) => extract(steps.review_answer_check, { answer, artifacts });
-const answer = (changes = {}) => JSON.stringify({
-  approved: true, review: { envelopeVersion: 1, decision: "approved", targets, ...changes },
+/** The answer the application sends after a person decided on each item: `targets` has only the item of one decision, `artifacts` has them all. */
+const answer = ({ reviewed = targets, ...changes } = {}) => JSON.stringify({
+  approved: true,
+  review: {
+    envelopeVersion: 1, decision: "approved", reviewTaskId: "review-1", comment: null, targets: reviewed.slice(-1),
+    artifacts: reviewed.map((target) => ({ decision: "approved", comment: null, ...target })), ...changes,
+  },
 });
 
-test("one review must approve the complete set of distinct filed items", () => {
+test("each of the distinct filed items must be approved, or nothing is released", () => {
   const gates = Object.values(steps).filter(s => s.component_type === "InputMessageNode");
   assert.deepEqual(gates, [steps.review_contact]);
   assert.equal(gates[0].metadata.cinatra.surfaceGateInputs, true);
   assert.equal(gates[0].metadata.cinatra.artifactReview.targetsInput, "reviewTargets");
   for (const bad of [
     "", "invalid", JSON.stringify({ ...JSON.parse(answer()), approved: false }), answer({ decision: "rejected" }), answer({ envelopeVersion: 2 }),
-    answer({ targets: targets.slice(1) }), answer({ targets: [targets[1], ...targets.slice(1)] }),
-    answer({ targets: [{ ...targets[0], artifactId: "another" }, ...targets.slice(1)] }),
+    ...["not_approved", "waived", "other", null].flatMap((decision) => targets.map((target, i) => answer({ reviewed: targets.with(i, { ...target, decision }) }))),
+    answer({ targets, artifacts: undefined }), answer({ targets, artifacts: [] }), answer({ targets, artifacts: targets }),
+    answer({ reviewed: targets.slice(1) }), answer({ reviewed: [targets[1], ...targets.slice(1)] }),
+    answer({ reviewed: [{ ...targets[0], artifactId: "another" }, ...targets.slice(1)] }),
     ...[" ", "approved-0\n", "\napproved-0", "approved 0"].map((representationRevisionId) =>
-      answer({ targets: [{ ...targets[0], representationRevisionId }, ...targets.slice(1)] })),
+      answer({ reviewed: [{ ...targets[0], representationRevisionId }, ...targets.slice(1)] })),
   ]) {
     const result = check(bad);
     assert.equal(next("review_answer_branch", result.verdict), "refuse_review");
@@ -140,19 +147,19 @@ test("one review must approve the complete set of distinct filed items", () => {
   // Five items pass together, six do not.
   for (const [count, verdict] of [[5, "approved"], [6, "refused"]]) {
     const items = Array.from({ length: count }, (_, i) => ({ artifactId: "item-" + i, representationRevisionId: "r", title: "Person " + i }));
-    assert.equal(extract(steps.review_answer_check, { answer: answer({ targets: items }), artifacts: items }).verdict, verdict);
+    assert.equal(extract(steps.review_answer_check, { answer: answer({ reviewed: items }), artifacts: items }).verdict, verdict);
   }
   // One item that stands twice in the filed list is no set of distinct items.
   const twice = [artifacts[0], artifacts[0]];
   for (const approved of [[targets[0]], [targets[0], targets[0]]]) {
-    assert.equal(extract(steps.review_answer_check, { answer: answer({ targets: approved }), artifacts: twice }).verdict, "refused");
+    assert.equal(extract(steps.review_answer_check, { answer: answer({ reviewed: approved }), artifacts: twice }).verdict, "refused");
   }
 });
 
 test("an approval that names an item by a malformed ID is refused, also when both IDs are the same", () => {
   const approve = (artifactId, representationRevisionId) => extract(steps.review_answer_check, {
     artifacts: [{ artifactId, representationRevisionId: "before", title: "Person 1" }],
-    answer: answer({ targets: [{ artifactId, representationRevisionId }] }),
+    answer: answer({ reviewed: [{ artifactId, representationRevisionId }] }),
   });
   assert.equal(approve("item-1", "revision-1").verdict, "approved");
   for (const bad of ["", " ", "item 1", " item-1", "item-1 ", "item-1\n", "\nitem-1", "item\n1", 1, null]) {
@@ -164,7 +171,7 @@ test("an approval that names an item by a malformed ID is refused, also when bot
 });
 
 test("one card pairs each approved revision with its contact even when review reverses the order", () => {
-  const approved = check(answer({ targets: [...targets].reverse() }));
+  const approved = check(answer({ reviewed: [...targets].reverse() }));
   assert.equal(next("review_answer_branch", approved.verdict), "release_targets");
   const release = extract(steps.release_targets, JSON.parse(approved.targets));
   assert.deepEqual(release, { targets, expected: targets.length });
