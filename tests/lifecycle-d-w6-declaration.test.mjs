@@ -65,6 +65,40 @@ test("the manifest claims a gate only when the flow has one", () => {
   if (claimed) assert.equal(real, true);
 });
 
+/** The steps of one run: each branching step takes the named branch, or its default. */
+function path(...taken) {
+  const steps = [];
+  for (let at = oas.start_node.$component_ref; at; ) {
+    assert.ok(!steps.includes(at), `${at} runs twice`);
+    steps.push(at);
+    const out = oas.control_flow_connections.filter((e) => e.from_node.$component_ref === at);
+    const edge = out.length > 1 ? out.find((e) => taken.includes(e.from_branch)) ?? out.find((e) => e.from_branch === "default") : out[0];
+    at = edge?.to_node.$component_ref;
+  }
+  return steps;
+}
+
+/** Every step that names the tool, in subflows too: a fixed call, or a model step that may call it. */
+function stepsWithTool(tool, value = oas, found = []) {
+  if (Array.isArray(value)) for (const v of value) stepsWithTool(tool, v, found);
+  else if (value && typeof value === "object") {
+    if (value.data?.tool === tool || value.metadata?.cinatra?.tools?.includes(tool)) found.push(value.id);
+    for (const v of Object.values(value)) stepsWithTool(tool, v, found);
+  }
+  return found;
+}
+
+test("the run files the contacts with one call when the search found something, and with none when it did not", () => {
+  const filing = stepsWithTool("artifact_materialize");
+  assert.deepEqual(filing, ["file_contact"]);
+  const calls = (...taken) => path(...taken).filter((id) => filing.includes(id)).length;
+  assert.equal(calls("found", "approved"), 1);
+  assert.equal(calls("found"), 1, "a refused review");
+  assert.equal(calls(), 0, "an empty search");
+  assert.ok(path("found", "approved").includes("write_contact"));
+  assert.ok(path().includes("no_contact"));
+});
+
 test("the run files contact items before review and returns plain outputs", () => {
   assert.equal(cinatra.hasApprovalGates, true);
   assert.deepEqual(cinatra.produces, [

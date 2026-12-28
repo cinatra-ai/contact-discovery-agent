@@ -194,7 +194,12 @@ test("a person found twice is filed once, and the CRM contact is the one that st
   assert.deepEqual(titles([person(1), crm]), ["Person 3"]);
   for (const end of [" ", "\n"]) assert.deepEqual(titles([{ ...crm, original: { id: `crm:p:w:3${end}` } }]), []);
   const linked = (i, linkedinUrl) => ({ ...person(i), linkedinUrl });
-  assert.deepEqual(titles([linked(1, "https://example.com/in/a"), linked(2, "https://example.com/in/A/?x=1"), linked(4, "https://example.com/in/b")]), ["Person 1", "Person 4"]);
+  const profile = "https://www.linkedin.com/in/a";
+  assert.deepEqual(titles([linked(1, profile), linked(2, "https://linkedin.com/in/A/?trk=1#top"), linked(3, profile + "/de"), linked(4, "https://www.linkedin.com/in/ab")]), ["Person 1", "Person 4"]);
+  // Any other link counts as a whole: its query can say who the person is.
+  const views = ["123", "456", "123"].map((id, i) => linked(i + 1, "https://www.linkedin.com/profile/view?id=" + id));
+  assert.deepEqual(titles(views), ["Person 1", "Person 2"]);
+  assert.deepEqual(titles([linked(1, "https://example.com/in/a"), linked(2, "https://example.com/in/A"), linked(3, "https://example.com/in/a?x=1")]), ["Person 1", "Person 2", "Person 3"]);
   const forms = ["http://de.linkedin.com/in/a", "https://www.linkedin.com/in/a", "https://linkedin.com/in/a/"].map((url, i) => linked(i + 1, url));
   assert.deepEqual(titles(forms), ["Person 1"]);
   assert.deepEqual(titles([forms[0], { ...forms[1], sourceProvider: "crm", original: { id: "crm:p:w:2" } }]), ["Person 2"]);

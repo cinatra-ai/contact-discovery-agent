@@ -63,7 +63,8 @@ function walk(inputs, answers, save) {
   };
   const sent = [];
   let at = STEP;
-  for (const [key, value] of Object.entries(answers[STEP])) values.set(STEP + "." + key, value);
+  // Only a declared output reaches the next step.
+  for (const { title } of refs[STEP].outputs) values.set(`${STEP}.${title}`, answers[STEP][title]);
   for (;;) {
     const next = controlEdges.filter(([from]) => from === at).map(([, to]) => to);
     if (next.length === 0) return { state: "completed", sent };
@@ -77,7 +78,7 @@ function walk(inputs, answers, save) {
       } catch {
         return { state: "failed", sent, why: `${at} stopped the run` };
       }
-      for (const [title, value] of Object.entries(made)) values.set(`${at}.${title}`, value);
+      for (const { title } of node.outputs) values.set(`${at}.${title}`, made[title]);
     }
     if (node.component_type === "MapNode") {
       const given = inputsOf(at);
@@ -204,6 +205,14 @@ const CONTACTS = [1, 2, 3].map((n) => ({ id: `crm:hub:team:${n}`, name: `Contact
 const answerWith = (written) => ({ [STEP]: { written, failures: [] } });
 const savedIds = (rows) => [...rows].map((r) => r.external_id);
 
+test("the write step declares the list of what it wrote, and the list of what failed", () => {
+  const { outputs } = refs[STEP];
+  assert.deepEqual(outputs.map((o) => [o.title, o.type]), [["written", "array"], ["failures", "array"]]);
+  assert.deepEqual(outputs[0].items, {
+    type: "object", properties: { id: { type: "string" }, name: { type: "string" } }, required: ["id", "name"],
+  });
+});
+
 test("no confirmed write saves no pointer", () => {
   assert.deepEqual(walk(RUN, answerWith([]), failing), { state: "completed", sent: [] });
 });
@@ -228,6 +237,29 @@ test("an answer without a scoped ID stops the run and saves nothing", () => {
   for (const id of ["42", "crm:hub:42", "crm::team:42", "crm:hub:team:42\n", "crm:hub:team:4:2", ""]) {
     const run = walk(RUN, answerWith([CONTACTS[0], { id, name: "Ada" }]), store().save);
     assert.deepEqual(run, { state: "failed", sent: [], why: `${READ} stopped the run` }, JSON.stringify(id));
+  }
+});
+
+test("every length of UTF-8 is decoded, at both of its ends", () => {
+  for (const text of ["\u0001", "\u007f", "\u0080", "\u07ff", "\u0800", "\ud7ff", "\ue000", "\uffff", "\u{10000}", "\u{10ffff}"]) {
+    for (const part of [encodeURIComponent(text), encodeURIComponent(text).toLowerCase()]) {
+      const run = walk(RUN, answerWith([{ id: `crm:hub:team:${part}`, name: "Ada" }]), store().save);
+      assert.equal(run.state, "completed", part);
+      assert.equal(run.sent[0].input.rawData.external_id, text, part);
+    }
+  }
+});
+
+test("an ID with a broken escape or with bytes that are no UTF-8 stops the run and saves nothing", () => {
+  const broken = [
+    "%", "%4", "%GG", "A%2", "%80", "%C1%81", "%C0%80", "%C3", "%C3A", "%C3%28", "%E0%81%81", "%E2%82",
+    "%ED%A0%80", "%F0%80%80%80", "%F0%9F%98", "%F4%90%80%80", "%F5%80%80%80", "%FF",
+  ];
+  const ids = broken.flatMap((part) => [`crm:hub:team:${part}`, `crm:hub:${part}:42`, `crm:${part}:team:42`]);
+  for (const id of ids) {
+    assert.throws(() => decodeURIComponent(id), id);
+    const run = walk(RUN, answerWith([CONTACTS[0], { id: id, name: "Ada" }]), store().save);
+    assert.deepEqual(run, { state: "failed", sent: [], why: `${READ} stopped the run` }, id);
   }
 });
 
