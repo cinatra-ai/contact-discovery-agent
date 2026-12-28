@@ -158,7 +158,9 @@ test("an approval that names an item by a malformed ID is refused, also when bot
 test("a contact from Apollo or the web whose row holds a CRM ID is not filed", () => {
   const id = "crm:p:w:7";
   for (const sourceProvider of ["apollo", "web"]) {
-    for (const original of [{ id }, { person: { ids: [id] } }, { id: ` ${id}\n` }, { people: { [id]: { name: "Ada" } } }, { [` ${id}\n`]: null }, { hits: [[{ [id]: 1 }], [[id]]] }]) {
+    for (const original of [{ id }, { person: { ids: [id] } }, { id: ` ${id}\n` }, { people: { [id]: { name: "Ada" } } }, { [` ${id}\n`]: null }, { hits: [[{ [id]: 1 }], [[id]]] },
+      // The CRM connector also gives its answer as JSON inside a text.
+      { content: [{ type: "text", text: JSON.stringify({ contacts: [{ id }] }) }] }, { text: JSON.stringify({ text: JSON.stringify([{ id }]) }) }, { text: `See ${id}, please.` }]) {
       const records = prepare([{ ...person(1), sourceProvider, original }, person(2)]);
       assert.deepEqual(JSON.parse(records.content).map((m) => m.title), ["Person 2"]);
       assert.equal(records.originals.length, 1);
@@ -168,7 +170,7 @@ test("a contact from Apollo or the web whose row holds a CRM ID is not filed", (
       assert.equal(prepare([{ ...person(1), sourceProvider, ...more }]).verdict, "empty", JSON.stringify(more));
     }
     // Numbers, other names and the ID of the account that was searched are no contact of the CRM.
-    const free = { id: 42, ids: [[42, null, true]], crm: { workspace: 42 }, account: accountId };
+    const free = { id: 42, ids: [[42, null, true]], crm: { workspace: 42 }, account: accountId, text: JSON.stringify({ accountId }), about: "crm: sales: service: support" };
     assert.equal(prepare([{ ...person(1), sourceProvider, original: free }]).verdict, "found");
   }
 });

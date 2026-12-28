@@ -228,11 +228,12 @@ test("the flow has these connections and no others", () => {
 /**
  * The first argument of each call in a jq program that takes a pattern, in order. The program is read
  * token by token, so spaces, line breaks and comments make no difference, and text inside a string is
- * no call. An argument that is anything but one plain string is given with a "code: " in front.
+ * no call. A string with code in it is refused, because a call could stand there. An argument that is anything but one plain string is given with a "code: " in front.
  */
 const TAKES_PATTERN = new Set(["test", "match", "capture", "scan", "split", "splits", "sub", "gsub"]);
 function patternsOf(program) {
   const tokens = [...program.matchAll(/#[^\n]*|"(?:[^"\\]|\\[\s\S])*"|[.$@]?[A-Za-z_]\w*|\s+|[\s\S]/g)].map((m) => m[0]).filter((t) => !/^(#|\s)/.test(t));
+  for (const token of tokens) assert.ok(!token.startsWith('"') || /^"(?:[^"\\]|\\[^(])*"$/.test(token), `code inside a string: ${token}`);
   const found = [];
   tokens.forEach((name, i) => {
     if (!TAKES_PATTERN.has(name) || tokens[i + 1] !== "(") return;
@@ -244,7 +245,7 @@ function patternsOf(program) {
       argument.push(tokens[at]);
     }
     const [text] = argument;
-    const plain = argument.length === 1 && text.startsWith('"') && !text.includes("\\(");
+    const plain = argument.length === 1 && text.startsWith('"');
     found.push(plain ? text.slice(1, -1) : `code: ${argument.join(" ")}`);
   });
   return found;
@@ -255,11 +256,12 @@ test("every call that takes a pattern is found, however it is written", () => {
   assert.deepEqual(patternsOf(program), ["a"]);
   for (const [more, pattern] of [
     ['test( "b" )', "b"], ['test (\n\t"b"; "i")', "b"], ['test # why\n ( # "c"\n "b")', "b"], ['gsub("b"; "c")', "b"], ['[ .[] | match("b") ]', "b"],
-    ["test($b)", "code: $b"], ['test("b" + "c")', 'code: "b" + "c"'], ['test(("b"))', 'code: ( "b" )'], ['test("\\(.b)")', 'code: "\\(.b)"'], ['test(["b", "i"])', 'code: [ "b" , "i" ]'],
+    ["test($b)", "code: $b"], ['test("b" + "c")', 'code: "b" + "c"'], ['test(("b"))', 'code: ( "b" )'], ['test(["b", "i"])', 'code: [ "b" , "i" ]'],
   ]) {
     assert.deepEqual(patternsOf(`${program} | ${more}`), ["a", pattern], more);
   }
   for (const none of ['"test(\\"b\\")"', "# test(\"b\")", ".test", "$test", 'contest("b")']) assert.deepEqual(patternsOf(`${program} | ${none}`), ["a"], none);
+  for (const hidden of ['"\\(.name | test("b"))"', 'test("\\(.b)")']) assert.throws(() => patternsOf(`${program} | ${hidden}`), /code inside a string/, hidden);
   // So one more pattern in a program of the flow is one more entry in the list below.
   for (const step of Object.values(refs)) {
     for (const own of Object.values(step.output_values ?? {})) assert.deepEqual(patternsOf(`${own} | test( "unexpected" )`), [...patternsOf(own), "unexpected"]);
@@ -271,6 +273,8 @@ test("the flow programs use these patterns and no others, and each check of a va
   const CRM_ID = String.raw`\\Acrm:[^:\\s]+:[^:\\s]*:[^:\\s]+\\z`;
   const UTF8 = String.raw`\\A([^%]|%[0-7][0-9a-f]|%(c[2-9a-f]|d[0-9a-f])%[89ab][0-9a-f]|%e0%[ab][0-9a-f]%[89ab][0-9a-f]|%e[1-9a-cef](%[89ab][0-9a-f]){2}|%ed%[89][0-9a-f]%[89ab][0-9a-f]|%f0%[9ab][0-9a-f](%[89ab][0-9a-f]){2}|%f[1-3](%[89ab][0-9a-f]){3}|%f4%8[0-9a-f](%[89ab][0-9a-f]){2})*\\z`;
   const NOT_BLANK = String.raw`\\S`;
+  // An ID anywhere in a text, in the letters the CRM connector writes it with.
+  const CRM_ID_INSIDE = String.raw`crm:[\\w.!~*'()%-]+:[\\w.!~*'()%-]*:[\\w.!~*'()%-]+`;
   // One check reads the CRM IDs in every program: the escapes of an ID and what is decoded, then the form.
   const ID = ["(?<s>(%[0-9A-Fa-f]{2})+)", "%(..)", UTF8, CRM_ID, ":"];
   const TRIM = String.raw`\\A\\s+|\\s+\\z`;
@@ -283,7 +287,7 @@ test("the flow programs use these patterns and no others, and each check of a va
       if (found.length > 0) patterns[`${id}.${title}`] = found;
     }
   }
-  const search = [...ID, TRIM, NOT_BLANK, TRIM, TRIM, PROFILE];
+  const search = [...ID, CRM_ID_INSIDE, NOT_BLANK, TRIM, TRIM, PROFILE];
   const review = [...ID, String.raw`\\A\\S+\\z`, NOT_BLANK];
   assert.deepEqual(patterns, {
     "contact_record.verdict": search, "contact_record.content": search, "contact_record.originals": search,
