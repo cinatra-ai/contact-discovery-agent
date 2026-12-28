@@ -199,19 +199,29 @@ test("the result preserves scoped IDs and both search and write failures", () =>
 });
 
 test("a person found twice is filed once, and the CRM contact is the one that stays", () => {
-  const titles = (people) => JSON.parse(prepare(people).content).map((c) => c.title);
+  /** The titles of the filed contacts. Each one keeps the original of its own row, never that of a row that was left out. */
+  const titles = (people) => {
+    const { content, originals } = prepare(people);
+    const filed = JSON.parse(content).map((c) => c.title);
+    const kept = filed.map((title) => people.find((p) => p.fullName === title));
+    assert.deepEqual(originals.map((o) => [o.sourceProvider, JSON.parse(o.original)]), kept.map((p) => [p.sourceProvider, p.original]));
+    return filed;
+  };
   const crm = { ...person(3), email: "1@example.org", sourceProvider: "crm", original: { id: "crm:p:w:3" } };
   assert.deepEqual(titles([person(1), { ...person(2), email: " 1@Example.org" }]), ["Person 1"]);
   assert.deepEqual(titles([person(1), crm]), ["Person 3"]);
+  assert.deepEqual(prepare([person(1), crm]).originals, [{ sourceProvider: "crm", original: '{"id":"crm:p:w:3"}' }]);
   for (const end of [" ", "\n"]) assert.deepEqual(titles([{ ...crm, original: { id: `crm:p:w:3${end}` } }]), []);
   const linked = (i, linkedinUrl) => ({ ...person(i), linkedinUrl });
   const profile = "https://www.linkedin.com/in/a";
   assert.deepEqual(titles([linked(1, profile), linked(2, "https://linkedin.com/in/A/?trk=1#top"), linked(3, profile + "/de"), linked(4, "https://www.linkedin.com/in/ab")]), ["Person 1", "Person 4"]);
   const named = ["https://linkedin.com/in/j%C3%BCrgen-m", "https://de.linkedin.com/in/j%c3%bcrgen-m/", "linkedin.com/in/Jürgen-M"].map((url, i) => linked(i + 1, url));
   assert.deepEqual(titles(named), ["Person 1"]);
+  // Only A to Z are compared without regard to case.
+  assert.deepEqual(titles([named[2], linked(4, "https://linkedin.com/in/JÜRGEN-M")]), ["Person 3", "Person 4"]);
   assert.deepEqual(titles([linked(1, profile + "%GG"), linked(2, profile + "%C1%81"), linked(3, profile + "a")]), ["Person 1", "Person 2", "Person 3"]);
   // The CRM lookup is a model step: its instructions state the same rule.
-  assert.match(steps.discover.data.system, /Match only a unique email or LinkedIn address at this account\. Two emails are the same without regard to case and outer spaces\. Two linkedin\.com\/in\/ addresses are the same when the name after \/in\/ is the same, without regard to case, country host, percent encoding, query and fragment\. Any other address must be identical\./);
+  assert.match(steps.discover.data.system, /Match only a unique email or LinkedIn address at this account\. Two emails are the same without regard to the case of A to Z and outer spaces\. Two linkedin\.com\/in\/ addresses are the same when the name after \/in\/ is the same, without regard to the case of A to Z, country host, percent encoding, query and fragment\. Any other address must be identical\./);
   // Any other link counts as a whole: its query can say who the person is.
   const views = ["123", "456", "123"].map((id, i) => linked(i + 1, "https://www.linkedin.com/profile/view?id=" + id));
   assert.deepEqual(titles(views), ["Person 1", "Person 2"]);

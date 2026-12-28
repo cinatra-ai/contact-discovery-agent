@@ -114,8 +114,29 @@ test("each path to the end keeps the search failures, and the one through the wr
     ["completed", "review_not_approved", search],
     ["completed", "discovery_summary", [...search, ...failed]],
   ]);
-  // These are all the steps that lead to the end. A declined release is none of them: the host stops the run at the write step.
+  // These are all the steps that lead to the end. A declined release is none of them: see the next test.
   assert.deepEqual(controlEdges.filter((e) => e.to === "end").map((e) => e.from).sort(), ["discovery_summary", "no_contact", "review_not_approved"]);
+});
+
+test("a declined release stops the run at the write step: no result, no pointer, no closing sentence", () => {
+  const pin = { artifactId: "item", representationRevisionId: "revision" };
+  const person = { sourceProvider: "web", fullName: "Bo", email: "bo@example.org", original: { url: "https://example.org" } };
+  const calls = [];
+  const answers = {
+    discover: () => ({ result: JSON.stringify([person]), apolloHitCount: 0, webFallbackUsed: true, failures: [] }),
+    file_contact: () => ({ artifacts: [{ ...pin, recordId: "", title: "Bo" }], reviewTargets: JSON.stringify([pin]) }),
+    insert_original: () => ({}),
+    review_contact: (given) => ({ reviewDecision: approval(given.reviewTargets) }),
+    // The host refuses the call of a release that the person declined.
+    write_contact: () => { throw new Error("declined"); },
+  };
+  const run = runFlow({ accountId: "crm:hub:team:1", cinatra_run_id: "run-1" }, (step, given) => {
+    calls.push(step);
+    return answers[step](given);
+  });
+  assert.deepEqual([run.state, run.at, run.why, run.outputs], ["failed", "write_contact", "declined", undefined]);
+  assert.equal(run.trace.at(-1), "write_contact");
+  assert.deepEqual(calls, ["discover", "file_contact", "insert_original", "review_contact", "write_contact"]);
 });
 
 // ---------------------------------------------------------------------------
