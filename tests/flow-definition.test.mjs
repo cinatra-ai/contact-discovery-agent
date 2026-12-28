@@ -295,7 +295,10 @@ test("the flow programs use these patterns and no others, and each check of a va
       if (found.length > 0) patterns[`${id}.${title}`] = found;
     }
   }
-  const search = [...ID, ID_INSIDE, NOT_BLANK, TRIM, TRIM, PROFILE];
+  // What stands after an ID in a longer text is no part of the ID.
+  const AFTER_ID = String.raw`([.~-]*[^\\w%.~-][\\s\\S]*|[.~-]+)\\z`;
+  const NOT_SHOWN = String.raw`\\A\\s*email_not_unlocked@`;
+  const search = [...ID, ID_INSIDE, NOT_BLANK, NOT_SHOWN, TRIM, PROFILE, ":", String.raw`crm\\z`, AFTER_ID];
   const review = [...ID, String.raw`\\A\\S+\\z`, NOT_BLANK];
   assert.deepEqual(patterns, {
     "contact_record.verdict": search, "contact_record.content": search, "contact_record.originals": search,
