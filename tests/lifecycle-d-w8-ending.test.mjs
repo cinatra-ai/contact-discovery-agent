@@ -17,9 +17,9 @@ const controlEdges = (oas.control_flow_connections ?? []).map((e) => ({
 }));
 const outsideComment = (message) => String(message ?? "").replace(/\{#[\s\S]*?#\}/g, "");
 
-const SEARCH_CODES = ["account_not_found", "ambiguous", "crm_id_in_result", "no_dedup_key", "no_org_match", "no_web_result", "not_connected"];
+const SEARCH_CODES = ["account_not_found", "ambiguous", "check_failed", "no_dedup_key", "no_org_match", "no_web_result", "not_connected"];
 // The codes that the flow itself gives to a result it leaves out.
-const FLOW_CODES = ["crm_id_in_result", "no_dedup_key", "no_name", "other_company", "over_the_limit", "unreadable_crm_id", "unreadable_result"];
+const FLOW_CODES = ["ambiguous", "check_failed", "crm_id_in_result", "no_dedup_key", "no_name", "other_company", "over_the_limit", "unreadable_crm_id", "unreadable_result"];
 
 // One sentence for each problem, the same after an empty search and after a write.
 const REASONS =
@@ -102,7 +102,8 @@ test("every failure code the search step names reaches a plain sentence", () => 
   const given = new Set([...program.matchAll(/(?:then|error:) "([a-z_]+)"/g)].map((m) => m[1]));
   assert.deepEqual([...given].sort(), FLOW_CODES);
   const spoken = new Set([...outsideComment(refs.no_contact.message).matchAll(/\.error == '([a-z_]+)'/g)].map((m) => m[1]));
-  assert.deepEqual([...spoken].sort(), [...new Set([...SEARCH_CODES, ...FLOW_CODES])].sort());
+  // A failed check has the general sentence: a search did not succeed.
+  assert.deepEqual([...spoken, "check_failed"].sort(), [...new Set([...SEARCH_CODES, ...FLOW_CODES])].sort());
   for (const { message } of [refs.no_contact, refs.discovery_summary]) {
     const rendered = outsideComment(message);
     assert.match(rendered, /\{% else %\}[^{]*\{\{ f\.name \}\}[^{]*\{% endif %\}\{% endfor %\}/);
