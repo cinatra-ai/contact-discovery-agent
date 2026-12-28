@@ -19,7 +19,7 @@ const outsideComment = (message) => String(message ?? "").replace(/\{#[\s\S]*?#\
 
 const FAILURE_CODES = ["account_not_found", "no_dedup_key", "no_org_match", "no_web_result", "not_connected"];
 
-// One sentence for each problem, the same after an empty search and after a write that saved nothing.
+// One sentence for each problem, the same after an empty search and after a write.
 const REASONS =
   "{% for f in failures %}" +
   "{% if f.error == 'not_connected' %} Apollo is not connected, so only the web was searched." +
@@ -48,7 +48,7 @@ const SUMMARY =
   "{% if wasMerged %} The contact was already in the CRM, so its existing contact record was used." +
   "{% else %} The contact was not in the CRM yet, so a new contact record was created for it.{% endif %}{% endif %}" +
   "{% if searchFailures %} {{ searchFailures | length }} other people or searches could not be used; they are listed with the run.{% endif %}" +
-  "{% else %}No contacts were saved for this company. The CRM did not confirm the write." + REASONS + "{% endif %}";
+  "{% else %}No contacts were saved for this company. The CRM did not confirm the write.{% endif %}" + REASONS;
 
 const failures = (title) => ({
   title,

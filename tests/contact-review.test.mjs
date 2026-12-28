@@ -26,8 +26,10 @@ const person = (i) => ({
   original: { id: String(i), extra: { title: 'Director "West"' } },
 });
 const accountId = "crm:p:w:account";
-const prepare = (people, limit = 5) =>
-  extract(steps.contact_record, { result: JSON.stringify(people), accountId, limit });
+/** A row of the CRM for a contact of the searched company. */
+const inCrm = (id) => ({ id, accountId });
+const prepare = (people, limit = 5, more = {}) =>
+  extract(steps.contact_record, { result: JSON.stringify(people), accountId, limit, failures: [], webFallbackUsed: false, ...more });
 
 test("search can only read and an empty result skips both cards", () => {
   const search = steps.discover;
@@ -72,12 +74,18 @@ test("each contact has its own record and original, up to the requested limit or
   assert.deepEqual(filing.input, {
     extension: "@cinatra-ai/crm-artifacts", objectTypeId: "@cinatra-ai/crm-artifacts:contact",
     declaredMime: "application/vnd.cinatra.crm-contact+json", node_id: "file_contact",
-    content: "{{ content }}", memberTitleField: "title", memberContentField: "content", memberEchoFields: ["recordId", "title"],
+    content: "{{ content }}", memberTitleField: "title", memberContentField: "content", memberEchoFields: ["recordId", "title", "place"],
   });
-  const artifacts = members.map(({ recordId, title }, i) => ({
-    artifactId: "item-" + i, representationRevisionId: "revision-" + i, title, recordId,
+  const artifacts = members.map(({ recordId, title, place }, i) => ({
+    artifactId: "item-" + i, representationRevisionId: "revision-" + i, title, recordId, place,
   }));
-  const { rows } = extract(steps.original_rows, { artifacts, originals: records.originals });
+  // An original goes to its own item, in whatever order the two lists come.
+  const { rows } = extract(steps.original_rows, { artifacts, originals: [...records.originals].reverse() });
+  const shuffled = extract(steps.original_rows, { artifacts: [...artifacts].reverse(), originals: records.originals });
+  assert.deepEqual(shuffled.rows.reverse(), rows);
+  for (const originals of [records.originals.slice(1), [...records.originals, records.originals[0]]]) {
+    assert.throws(() => extract(steps.original_rows, { artifacts, originals }), (error) => /an item has no original of its own/.test(error.stderr));
+  }
   for (const [i, member] of members.entries()) {
     assert.equal(member.recordId, "");
     assert.deepEqual(JSON.parse(member.content), {
@@ -222,7 +230,7 @@ test("one card pairs each approved revision with its contact even when review re
 
 test("five existing contacts keep their CRM IDs in their items and are updates", () => {
   const people = [1, 2, 3, 4, 5].map(i => ({
-    ...person(i), sourceProvider: "crm", original: { id: "crm:p:w:" + i },
+    ...person(i), sourceProvider: "crm", original: inCrm("crm:p:w:" + i),
   }));
   const prepared = JSON.parse(prepare(people).content);
   assert.deepEqual(prepared.map((p) => p.recordId), ["crm:p:w:1", "crm:p:w:2", "crm:p:w:3", "crm:p:w:4", "crm:p:w:5"]);
@@ -264,10 +272,10 @@ test("a person found twice is filed once, and the CRM contact is the one that st
     assert.deepEqual(originals.map((o) => [o.sourceProvider, JSON.parse(o.original)]), kept.map((p) => [p.sourceProvider, p.original]));
     return filed;
   };
-  const crm = { ...person(3), email: "1@example.org", sourceProvider: "crm", original: { id: "crm:p:w:3" } };
+  const crm = { ...person(3), email: "1@example.org", sourceProvider: "crm", original: inCrm("crm:p:w:3") };
   assert.deepEqual(titles([person(1), { ...person(2), email: " 1@Example.org" }]), ["Person 1"]);
   assert.deepEqual(titles([person(1), crm]), ["Person 3"]);
-  assert.deepEqual(prepare([person(1), crm]).originals, [{ sourceProvider: "crm", original: '{"id":"crm:p:w:3"}' }]);
+  assert.deepEqual(prepare([person(1), crm]).originals, [{ place: "0", sourceProvider: "crm", original: JSON.stringify(inCrm("crm:p:w:3")) }]);
   for (const id of ["crm:p:w:3 ", "crm:p:w:3\n", "crm:p:w:3\nx", "xcrm:p:w:3", "x\ncrm:p:w:3", "crm:p:w:%GG"]) assert.deepEqual(titles([{ ...crm, original: { id } }]), [], id);
   const linked = (i, linkedinUrl) => ({ ...person(i), linkedinUrl });
   const profile = "https://www.linkedin.com/in/a";
@@ -283,9 +291,9 @@ test("a person found twice is filed once, and the CRM contact is the one that st
   assert.deepEqual(titles([linked(1, "https://example.com/in/a"), linked(2, "https://example.com/in/A"), linked(3, "https://example.com/in/a?x=1")]), ["Person 1", "Person 2", "Person 3"]);
   const forms = ["http://de.linkedin.com/in/a", "https://www.linkedin.com/in/a", "https://linkedin.com/in/a/", "HTTPS://WWW.LinkedIn.com/in/a", "//www.linkedin.com/in/a"].map((url, i) => linked(i + 1, url));
   assert.deepEqual(titles(forms), ["Person 1"]);
-  assert.deepEqual(titles([forms[0], { ...forms[1], sourceProvider: "crm", original: { id: "crm:p:w:2" } }]), ["Person 2"]);
+  assert.deepEqual(titles([forms[0], { ...forms[1], sourceProvider: "crm", original: inCrm("crm:p:w:2") }]), ["Person 2"]);
   // Two rows of the CRM that share an email, a profile or the ID are one contact too: the first one stays.
-  for (const other of [crm, { ...crm, original: { id: "crm:p:w:4" } }, { ...crm, email: "4@example.org" }, { ...crm, email: "4@example.org", original: { id: "crm:p:%77:%33" } }]) {
+  for (const other of [crm, { ...crm, original: inCrm("crm:p:w:4") }, { ...crm, email: "4@example.org" }, { ...crm, email: "4@example.org", original: inCrm("crm:p:%77:%33") }]) {
     assert.deepEqual(titles([crm, { ...other, fullName: "Person 4" }]), ["Person 3"]);
   }
   // One result can tie two others together, wherever it stands in the list.
@@ -294,18 +302,71 @@ test("a person found twice is filed once, and the CRM contact is the one that st
   for (const list of [[byEmail, byLink, both], [byEmail, both, byLink], [both, byEmail, byLink]]) {
     assert.deepEqual(titles(list), [list[0].fullName]);
   }
-  assert.deepEqual(titles([byEmail, { ...both, sourceProvider: "crm", original: { id: "crm:p:w:3" } }, byLink, person(5)]), ["Person 3", "Person 5"]);
-  assert.deepEqual(titles([byEmail, { ...byLink, sourceProvider: "crm", original: { id: "crm:p:w:2" } }, both]), ["Person 2"]);
+  assert.deepEqual(titles([byEmail, { ...both, sourceProvider: "crm", original: inCrm("crm:p:w:3") }, byLink, person(5)]), ["Person 3", "Person 5"]);
+  assert.deepEqual(titles([byEmail, { ...byLink, sourceProvider: "crm", original: inCrm("crm:p:w:2") }, both]), ["Person 2"]);
   // A second result of one person takes no place of the limit, and the kept rows stay beside their items.
   const kept = prepare([person(1), person(1), person(2)], 2);
   assert.deepEqual(JSON.parse(kept.content).map((c) => c.title), ["Person 1", "Person 2"]);
   assert.deepEqual(kept.originals.map((o) => JSON.parse(o.original).id), ["1", "2"]);
 });
 
+test("a person with a last name, or only an email, as the name is filed", () => {
+  const profile = "https://www.linkedin.com/in/lovelace";
+  const row = { sourceProvider: "web", original: { url: profile } };
+  for (const [fields, title] of [
+    [{ lastName: "Lovelace", linkedinUrl: profile }, "Lovelace"],
+    [{ firstName: "Ada", linkedinUrl: profile }, "Ada"],
+    [{ firstName: "Ada", lastName: "Lovelace", linkedinUrl: profile }, "Ada Lovelace"],
+    [{ email: "ada@example.org" }, "ada@example.org"],
+  ]) {
+    const { verdict, content, failures } = prepare([{ ...row, ...fields }]);
+    assert.deepEqual([verdict, JSON.parse(content).map((c) => c.title), failures], ["found", [title], []]);
+  }
+});
+
+test("a contact of the CRM that belongs to another company is not filed", () => {
+  const row = (original) => ({ ...person(1), sourceProvider: "crm", original });
+  assert.equal(prepare([row(inCrm("crm:p:w:1"))]).verdict, "found");
+  for (const other of ["crm:p:w:other", "crm:q:w:account", "", null, undefined]) {
+    const { verdict, failures } = prepare([row({ id: "crm:p:w:1", accountId: other })]);
+    assert.deepEqual([verdict, failures], ["empty", [{ name: "Person 1", error: "other_company" }]], String(other));
+  }
+});
+
+test("every result that the flow leaves out is a failure with its name", () => {
+  const reported = { name: "Apollo", error: "timeout" };
+  const people = [
+    person(1), "text", { ...person(2), original: {} }, { ...person(3), sourceProvider: "crm" },
+    { ...person(4), original: { id: "crm:p:w:4" } }, { ...person(5), email: " ", linkedinUrl: null },
+    { sourceProvider: "web", original: { a: 1 }, linkedinUrl: "https://example.com/6" }, person(7), person(8), person(9),
+  ];
+  const { content, failures } = prepare(people, 2, { failures: [reported, { name: "Person 9", error: "skipped" }] });
+  assert.deepEqual(JSON.parse(content).map((c) => c.title), ["Person 1", "Person 7"]);
+  assert.deepEqual(failures, [
+    reported, { name: "Person 9", error: "skipped" },
+    { name: "result", error: "unreadable_result" }, { name: "Person 2", error: "unreadable_result" },
+    { name: "Person 3", error: "unreadable_crm_id" }, { name: "Person 4", error: "crm_id_in_result" },
+    { name: "Person 5", error: "no_dedup_key" }, { name: "https://example.com/6", error: "no_name" },
+    // Person 9 is over the limit too, but the search has named this person already.
+    { name: "Person 8", error: "over_the_limit" },
+  ]);
+  // A second result of one person is no failure, also when it could not be kept by itself.
+  assert.deepEqual(prepare([person(1), person(1), { ...person(1), original: { id: "crm:p:w:4" } }]).failures, []);
+});
+
+test("the kept rows say where the contacts came from, not the search step", () => {
+  const web = { ...person(1), sourceProvider: "web" };
+  const crm = { ...person(3), sourceProvider: "crm", original: inCrm("crm:p:w:3") };
+  for (const said of [true, false]) {
+    const source = (people) => prepare(people, 5, { webFallbackUsed: said }).webFallbackUsed;
+    assert.deepEqual([source([web, crm]), source([person(2), crm]), source([crm]), source([])], [true, false, said, said]);
+  }
+});
+
 test("a search answer that cannot be read stops the run instead of saying that nobody was found", () => {
   const whole = JSON.stringify([person(1)]);
   for (const result of [whole.slice(0, -5), "", "no JSON", "{}", "null", "```json\n" + whole + "\n```"]) {
-    const input = JSON.stringify({ result, accountId, limit: 5 });
+    const input = JSON.stringify({ result, accountId, limit: 5, failures: [], webFallbackUsed: false });
     for (const [title, program] of Object.entries(steps.contact_record.output_values)) {
       assert.throws(() => execFileSync("jq", ["-c", program], { input, stdio: "pipe" }), title + ": " + result);
     }
@@ -317,7 +378,7 @@ test("the fixed texts carry every value as JSON, without a backtick", () => {
   // The pointer tests hold the text of contact_written.
   delete templates.contact_written;
   assert.deepEqual(templates, {
-    record_input: String.raw`{ "result": {{ result | tojson | replace('` + "`" + String.raw`', '\\u0060') }}, "accountId": {{ accountId | tojson | replace('` + "`" + String.raw`', '\\u0060') }}, "limit": {{ maxContacts | tojson | replace('` + "`" + String.raw`', '\\u0060') }} }`,
+    record_input: String.raw`{ "result": {{ result | tojson | replace('` + "`" + String.raw`', '\\u0060') }}, "accountId": {{ accountId | tojson | replace('` + "`" + String.raw`', '\\u0060') }}, "limit": {{ maxContacts | tojson | replace('` + "`" + String.raw`', '\\u0060') }}, "failures": {{ failures | tojson | replace('` + "`" + String.raw`', '\\u0060') }}, "webFallbackUsed": {{ webFallbackUsed | tojson | replace('` + "`" + String.raw`', '\\u0060') }} }`,
     review_target: String.raw`{"artifacts": {{ artifacts | tojson | replace('` + "`" + String.raw`', '\\u0060') }}, "originals": {{ originals | tojson | replace('` + "`" + String.raw`', '\\u0060') }}}`,
     review_answer_wrap: String.raw`{"answer": {{ reviewDecision | tojson | replace('` + "`" + String.raw`', '\\u0060') }}, "artifacts": {{ artifacts | tojson | replace('` + "`" + String.raw`', '\\u0060') }}}`,
     result_wrap: String.raw`{"searchFailures": {{ searchFailures | tojson | replace('` + "`" + String.raw`', '\\u0060') }}, "contacts": {{ contactIds | tojson | replace('` + "`" + String.raw`', '\\u0060') }}, "failures": {{ failures | tojson | replace('` + "`" + String.raw`', '\\u0060') }}, "artifacts": {{ artifacts | tojson | replace('` + "`" + String.raw`', '\\u0060') }}}`,

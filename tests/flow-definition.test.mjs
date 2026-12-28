@@ -181,17 +181,19 @@ test("the flow has these connections and no others", () => {
     "contact_pointers.contactIds > result_wrap.contactIds",
     "contact_pointers.crmContacts > save_contact_pointers.iterated_contact",
     "contact_record.content > file_contact.content",
+    "contact_record.failures > discovery_summary.searchFailures",
+    "contact_record.failures > end.failures",
+    "contact_record.failures > no_contact.failures",
+    "contact_record.failures > result_wrap.searchFailures",
     "contact_record.originals > review_target.originals",
     "contact_record.verdict > contact_branch.verdict",
+    "contact_record.webFallbackUsed > discovery_summary.webFallbackUsed",
+    "contact_record.webFallbackUsed > end.webFallbackUsed",
     "contact_written.output > contact_pointers.text",
     "discover.apolloHitCount > end.apolloHitCount",
-    "discover.failures > discovery_summary.searchFailures",
-    "discover.failures > end.failures",
-    "discover.failures > no_contact.failures",
-    "discover.failures > result_wrap.searchFailures",
+    "discover.failures > record_input.failures",
     "discover.result > record_input.result",
-    "discover.webFallbackUsed > discovery_summary.webFallbackUsed",
-    "discover.webFallbackUsed > end.webFallbackUsed",
+    "discover.webFallbackUsed > record_input.webFallbackUsed",
     "file_contact.artifacts > result_wrap.artifacts",
     "file_contact.artifacts > review_answer_wrap.artifacts",
     "file_contact.artifacts > review_target.artifacts",
@@ -297,6 +299,7 @@ test("the flow programs use these patterns and no others, and each check of a va
   const review = [...ID, String.raw`\\A\\S+\\z`, NOT_BLANK];
   assert.deepEqual(patterns, {
     "contact_record.verdict": search, "contact_record.content": search, "contact_record.originals": search,
+    "contact_record.failures": search, "contact_record.webFallbackUsed": search,
     "review_answer_check.verdict": review, "review_answer_check.targets": review,
     "contact_pointers.contactIds": ID, "contact_pointers.crmContacts": ID,
   });
@@ -314,7 +317,7 @@ test("every program that reads an ID of the CRM has the one definition of its fo
     }
   }
   assert.deepEqual(readers, [
-    "contact_record.verdict", "contact_record.content", "contact_record.originals",
+    "contact_record.verdict", "contact_record.content", "contact_record.originals", "contact_record.failures", "contact_record.webFallbackUsed",
     "review_answer_check.verdict", "review_answer_check.targets", "contact_pointers.contactIds", "contact_pointers.crmContacts",
   ]);
 });
@@ -326,9 +329,9 @@ test("the programs of one step check their input in the same words and differ on
     assert.ok(program.endsWith(ending), `${id}.${title}`);
     return program.slice(0, -ending.length);
   };
-  const search = before("contact_record", "verdict", ' | if length > 0 then "found" else "empty" end');
-  assert.equal(before("contact_record", "originals", " | map({sourceProvider,original:(.original|tojson)})"), search);
-  assert.equal(refs.contact_record.output_values.content.split(" | map({title:")[0], search);
+  const search = before("contact_record", "verdict", 'if $kept == [] then "empty" else "found" end');
+  assert.ok(search.endsWith(" as $kept | "));
+  for (const [title, program] of Object.entries(refs.contact_record.output_values)) assert.ok(program.startsWith(search), title);
   assert.equal(before("review_answer_check", "verdict", 'if approved == [] then "refused" else "approved" end'), before("review_answer_check", "targets", "approved | tojson"));
   assert.equal(before("contact_pointers", "contactIds", "map(.id)"), before("contact_pointers", "crmContacts", "map(.pointer)"));
 });
