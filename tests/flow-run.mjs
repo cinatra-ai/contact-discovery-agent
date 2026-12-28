@@ -1,6 +1,7 @@
 // Follows the shipped flow, connection by connection, and each flow that a
-// MapNode runs in the same way. A step gets only the inputs it declares, the last
-// step that ran gives an input its value, and only declared outputs go on.
+// MapNode runs in the same way. A step gets only the inputs it declares; a MapNode
+// gets all that its connections bring. The last step that ran gives an input its
+// value, and only declared outputs go on.
 // `call(id, body)` plays a step that asks the host, a model or a person. It gets
 // what the step sends and nothing else: the rendered `data` of an ApiNode, the
 // inputs of an InputMessageNode. It throws when the call fails, and that stops the
@@ -60,7 +61,7 @@ function follow(part, inputs, call, log) {
     log.seen[at] = given;
     let branch;
     if (kind === "StartNode") pass(at, given);
-    else if (kind === "PluginTemplateNode") pass(at, { output: render(node.template, given) });
+    else if (kind === "PluginTemplateNode") pass(at, declared(at, node.outputs, { output: render(node.template, given) }));
     else if (kind === "PluginExtractNode") {
       pass(at, Object.fromEntries(node.outputs.map(({ title }) => [title, jq(node.output_values[title], given.text)])));
     } else if (kind === "BranchingNode") branch = node.mapping[Object.values(given)[0]] ?? "default";

@@ -84,6 +84,7 @@ test("each contact has its own record and original, up to the requested limit or
   assert.equal(insert.input.table, "contacts");
   assert.equal(insert.input.operation, "insert");
   assert.equal(insert.input.values.source_json, "{{ row.original }}");
+  assert.equal(insert.input.values.source_provider, "{{ row.sourceProvider }}");
 });
 
 const artifacts = ["", "crm:p:w:1", "", "crm:p:w:2"].map((recordId, i) => ({
@@ -211,7 +212,7 @@ test("a person found twice is filed once, and the CRM contact is the one that st
   assert.deepEqual(titles([person(1), { ...person(2), email: " 1@Example.org" }]), ["Person 1"]);
   assert.deepEqual(titles([person(1), crm]), ["Person 3"]);
   assert.deepEqual(prepare([person(1), crm]).originals, [{ sourceProvider: "crm", original: '{"id":"crm:p:w:3"}' }]);
-  for (const id of ["crm:p:w:3 ", "crm:p:w:3\n", "crm:p:w:3\nx", "xcrm:p:w:3", "x\ncrm:p:w:3"]) assert.deepEqual(titles([{ ...crm, original: { id } }]), [], id);
+  for (const id of ["crm:p:w:3 ", "crm:p:w:3\n", "crm:p:w:3\nx", "xcrm:p:w:3", "x\ncrm:p:w:3", "crm:p:w:%GG"]) assert.deepEqual(titles([{ ...crm, original: { id } }]), [], id);
   const linked = (i, linkedinUrl) => ({ ...person(i), linkedinUrl });
   const profile = "https://www.linkedin.com/in/a";
   assert.deepEqual(titles([linked(1, profile), linked(2, "https://linkedin.com/in/A/?trk=1#top"), linked(3, profile + "/de"), linked(4, "https://www.linkedin.com/in/ab")]), ["Person 1", "Person 4"]);
@@ -226,7 +227,7 @@ test("a person found twice is filed once, and the CRM contact is the one that st
   const views = ["123", "456", "123"].map((id, i) => linked(i + 1, "https://www.linkedin.com/profile/view?id=" + id));
   assert.deepEqual(titles(views), ["Person 1", "Person 2"]);
   assert.deepEqual(titles([linked(1, "https://example.com/in/a"), linked(2, "https://example.com/in/A"), linked(3, "https://example.com/in/a?x=1")]), ["Person 1", "Person 2", "Person 3"]);
-  const forms = ["http://de.linkedin.com/in/a", "https://www.linkedin.com/in/a", "https://linkedin.com/in/a/"].map((url, i) => linked(i + 1, url));
+  const forms = ["http://de.linkedin.com/in/a", "https://www.linkedin.com/in/a", "https://linkedin.com/in/a/", "HTTPS://WWW.LinkedIn.com/in/a"].map((url, i) => linked(i + 1, url));
   assert.deepEqual(titles(forms), ["Person 1"]);
   assert.deepEqual(titles([forms[0], { ...forms[1], sourceProvider: "crm", original: { id: "crm:p:w:2" } }]), ["Person 2"]);
   // Two rows of the CRM that share an email, a profile or the ID are one contact too: the first one stays.

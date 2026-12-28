@@ -21,6 +21,7 @@ const outsideComment = (message) => String(message ?? "").replace(/\{#[\s\S]*?#\
 test("each ending uses a plain sentence", () => {
   assert.equal(refs.no_contact.message, "No contact was found.");
   assert.equal(refs.refuse_review.data.tool, "run_refuse");
+  assert.equal(refs.refuse_review.data.agent_run_id, "{{ cinatra_run_id }}");
   assert.equal(refs.review_not_approved.message, refs.refuse_review.data.input.sentence);
   assert.equal(refs.review_not_approved.message, "The review did not approve a contact revision, so nothing was written to the CRM.");
   assert.equal(
