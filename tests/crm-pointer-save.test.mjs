@@ -7,6 +7,7 @@
 // not tried in that run.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
@@ -69,10 +70,11 @@ function bodyFor(step, variable, record, runId) {
  * step's answer from `answers`, and run each MapNode's one save step once per
  * item of its list, a failing save tried three times. A MapNode whose list is
  * missing fails the run, as the runtime does for an input with no value and no
- * default. `save(body)` answers whether the host saved the body. At a branching
- * step the walk takes the default branch when `found` is false, else the other.
+ * default. `save(body)` answers whether the host saved the body. The flow's own
+ * templates and programs run on what came before, and a branching step takes the
+ * branch that their value names: no test tells the walk where to go.
  */
-function walk(inputs, answers, save, found = true) {
+function walk(inputs, answers, save) {
   const values = new Map();
   const start = refs[oas.start_node.$component_ref];
   for (const input of start.inputs) values.set(`${start.id}.${input.title}`, inputs[input.title] ?? input.default);
@@ -86,13 +88,28 @@ function walk(inputs, answers, save, found = true) {
     return found;
   };
   const sent = [];
+  const steps = [start.id];
   let at = start.id;
+  let taken;
   for (;;) {
-    const next = controlEdges.filter(([from, , branch]) => from === at && (!branch || (branch !== "default") === found)).map(([, to]) => to);
-    if (next.length === 0) return { state: "completed", sent };
+    const next = controlEdges.filter(([from, , branch]) => from === at && branch === taken).map(([, to]) => to);
+    if (next.length === 0) return { state: "completed", sent, steps };
+    assert.equal(next.length, 1, `${at} leads to more than one step`);
     at = next[0];
+    taken = undefined;
+    steps.push(at);
     const node = refs[at];
-    if (node.component_type === "ApiNode") {
+    if (node.component_type === "BranchingNode") {
+      taken = node.mapping[inputsOf(at)[node.inputs[0].title]] ?? "default";
+    } else if (node.component_type === "PluginTemplateNode") {
+      const given = inputsOf(at);
+      values.set(`${at}.${node.outputs[0].title}`, node.template.replace(/\{\{ (\w+) \| tojson [^}]*\}\}/g, (_, name) => JSON.stringify(given[name])));
+    } else if (node.component_type === "PluginExtractNode") {
+      const input = inputsOf(at)[node.inputs[0].title];
+      for (const [title, program] of Object.entries(node.output_values)) {
+        values.set(`${at}.${title}`, JSON.parse(execFileSync("jq", ["-c", program], { input, encoding: "utf8" })));
+      }
+    } else if (node.component_type === "ApiNode" || node.component_type === "InputMessageNode") {
       const answer = answers[at] ?? {};
       for (const out of node.outputs ?? []) values.set(`${at}.${out.title}`, answer[out.title] ?? out.default);
     } else if (node.component_type === "MapNode") {
@@ -205,7 +222,16 @@ test("the saves run after the step that writes the records, and before the run g
 const system = refs[STEP].data.system;
 const RUN = { cinatra_run_id: "run-1", accountId: "crm-account-1" };
 const CONTACTS = [1, 2, 3].map((n) => ({ id: `crm-contact-${n}`, name: `Contact ${n}` }));
+/** One person found, filed and approved; the write step then answers with these contacts. */
 const answerWith = (crmContacts) => ({
+  discover: { result: JSON.stringify([{ name: "Ada Example", email: "ada@example.org", source: "apollo" }]), apolloHitCount: 1, webFallbackUsed: false, failures: [] },
+  file_contact: { reviewTargets: "[]", artifacts: [{ artifactId: "item-1", representationRevisionId: "filed-1", title: "Ada Example" }] },
+  review_contact: {
+    reviewDecision: JSON.stringify({
+      approved: true,
+      review: { envelopeVersion: 1, decision: "approved", artifacts: [{ artifactId: "item-1", representationRevisionId: "approved-1", decision: "approved" }] },
+    }),
+  },
   [STEP]: { contactIds: crmContacts.map((c) => c.id), failures: [], crmContacts },
 });
 
@@ -214,9 +240,11 @@ test("an account that cannot be found: the search step's own answer carries an e
   const step1 = search.slice(search.indexOf("### Step 1"), search.indexOf("### Step 2"));
   const answer = JSON.parse(step1.match(/```json\n([\s\S]*?)\n```/)[1]);
   assert.deepEqual(JSON.parse(answer.result), []);
-  const run = walk(RUN, { discover: answer }, store().save, false);
+  const run = walk(RUN, { ...answerWith(CONTACTS), discover: answer }, store().save);
   assert.equal(run.state, "completed");
   assert.deepEqual(run.sent, []);
+  // The flow itself reads the empty result and goes to the last message: nothing is filed, reviewed or written.
+  assert.deepEqual(run.steps, ["start", "discover", "record_input", "contact_record", "contact_branch", "discovery_summary", "end"]);
 });
 
 test("the saved external_id is the id the CRM returned, never the item's", () => {

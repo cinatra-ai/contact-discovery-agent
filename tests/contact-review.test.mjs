@@ -100,6 +100,9 @@ test("when every filed item is approved, the write step gets the approved versio
     assert.equal(next("review_answer_branch", verdict), "write_contact");
     assert.deepEqual(targets, reviewed.slice(0, count));
   }
+  // Each item keeps its own approved version, also when the review names the items in another order.
+  const turned = [...reviewed].reverse();
+  assert.deepEqual(check(answer(turned)).targets, turned);
   // Two equal people that the application filed as one item are written once.
   assert.deepEqual(check(answer(reviewed.slice(0, 1)), [filed[0], filed[0]]).targets, reviewed.slice(0, 1));
   assert.deepEqual([steps.review_contact.metadata.cinatra.requiresApproval, steps.review_contact.metadata.cinatra.artifactReview], [true, { targetsInput: "reviewTargets" }]);
@@ -134,9 +137,16 @@ test("one release card stands before the write, which gets items and versions on
 
 test("the failures of the writes follow those of the search and name the person", () => {
   const search = [{ name: "apollo", error: "not_connected" }, { name: "CTO", error: "no `web` result" }];
-  const same = [filed[0], { ...filed[1], title: filed[0].title }];
-  const writeFailures = [{ artifactId: "item-1", error: "refused" }, { artifactId: "item-0", error: "refused" }, { artifactId: "of no item", error: "refused" }];
-  const { failures } = run("failures_wrap", "all_failures", { searchFailures: search, writeFailures, artifacts: same });
-  // Nothing is removed: two people of one name stay two failures.
-  assert.deepEqual(failures, [...search, { name: "Person 0", error: "refused" }, { name: "Person 0", error: "refused" }, { name: "of no item", error: "refused" }]);
+  const join = (writeFailures, artifacts = filed) => run("failures_wrap", "all_failures", { searchFailures: search, writeFailures, artifacts }).failures;
+  // Each failure gets the name of its own item, also in another order than the items were filed.
+  assert.deepEqual(join([{ artifactId: "item-2", error: "timeout" }, { artifactId: "item-0", error: "refused" }, { artifactId: "of no item", error: "unknown" }]),
+    [...search, { name: "Person 2", error: "timeout" }, { name: "Person 0", error: "refused" }, { name: "of no item", error: "unknown" }]);
+  assert.deepEqual(join([]), search);
+});
+
+test("two people of one name whose writes fail alike stay two failures", () => {
+  const artifacts = [filed[0], { ...filed[1], title: filed[0].title }];
+  const writeFailures = [{ artifactId: "item-1", error: "refused" }, { artifactId: "item-0", error: "refused" }];
+  const said = { name: "Person 0", error: "refused" };
+  assert.deepEqual(run("failures_wrap", "all_failures", { searchFailures: [], writeFailures, artifacts }).failures, [said, said]);
 });

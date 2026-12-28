@@ -81,7 +81,7 @@ test("(19) the run ends in plain language, never in the envelope", () => {
   assert.ok(summary, "the run has no closing statement");
   assert.equal(summary.component_type, "OutputMessageNode");
   assert.ok(oas.nodes.some((n) => n.$component_ref === "discovery_summary"), "the closing statement is not a step of the flow");
-  assert.ok(hasEdge("contact_branch", "discovery_summary"), "a search without a person does not pass the closing statement");
+  assert.ok(controlEdges.some((e) => e.from === "contact_branch" && e.branch === "default" && e.to === "discovery_summary"), "a search without a person does not pass the closing statement");
   assert.ok(hasEdge("all_failures", "discovery_summary"), "a run that wrote does not pass the closing statement");
   assert.ok(hasEdge("discovery_summary", "end"), "the closing statement does not lead to the end");
   assert.ok(!hasEdge("discover", "end"), "the run still jumps straight to its end");
