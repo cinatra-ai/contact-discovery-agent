@@ -118,7 +118,7 @@ test("a review with a broken CRM ID, or with one record twice, is refused", () =
     answer: answer(), artifacts: artifacts.map((item, i) => (i === 0 ? { ...item, recordId } : item)),
   }).verdict;
   assert.equal(verdict("crm:p:w:3"), "approved");
-  for (const bad of ["crm:p:w:1", "crm:p:w:%31", "crm:p:%77:1", "crm:p:w:%GG", "crm:p:w:%C1%81", "crm:p:w:3\n", "3", null]) {
+  for (const bad of ["crm:p:w:1", "crm:p:w:%31", "crm:p:%77:1", "crm:p:w:%GG", "crm:p:w:%C1%81", "crm:p:w:3\n", "xcrm:p:w:3", "x\ncrm:p:w:3", "3", null]) {
     assert.equal(verdict(bad), "refused", JSON.stringify(bad));
   }
 });
@@ -211,7 +211,7 @@ test("a person found twice is filed once, and the CRM contact is the one that st
   assert.deepEqual(titles([person(1), { ...person(2), email: " 1@Example.org" }]), ["Person 1"]);
   assert.deepEqual(titles([person(1), crm]), ["Person 3"]);
   assert.deepEqual(prepare([person(1), crm]).originals, [{ sourceProvider: "crm", original: '{"id":"crm:p:w:3"}' }]);
-  for (const end of [" ", "\n"]) assert.deepEqual(titles([{ ...crm, original: { id: `crm:p:w:3${end}` } }]), []);
+  for (const id of ["crm:p:w:3 ", "crm:p:w:3\n", "crm:p:w:3\nx", "xcrm:p:w:3", "x\ncrm:p:w:3"]) assert.deepEqual(titles([{ ...crm, original: { id } }]), [], id);
   const linked = (i, linkedinUrl) => ({ ...person(i), linkedinUrl });
   const profile = "https://www.linkedin.com/in/a";
   assert.deepEqual(titles([linked(1, profile), linked(2, "https://linkedin.com/in/A/?trk=1#top"), linked(3, profile + "/de"), linked(4, "https://www.linkedin.com/in/ab")]), ["Person 1", "Person 4"]);

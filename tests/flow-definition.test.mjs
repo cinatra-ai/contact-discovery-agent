@@ -224,15 +224,47 @@ test("the flow has these connections and no others", () => {
   ]);
 });
 
-test("every pattern of the flow programs is held to the whole text, and one check reads the CRM IDs", () => {
-  const programs = Object.values(refs).flatMap((step) => Object.values(step.output_values ?? {}));
-  const patterns = programs.flatMap((program) =>
-    [...program.matchAll(/\b(?:test|match|capture|scan|split|splits|sub|gsub)\("((?:[^"\\]|\\.)*)"/g)].map((m) => m[1]));
-  assert.ok(patterns.length > 5);
-  // `$` also stands before a last line break; outside a character class neither anchor may be used.
-  for (const pattern of patterns) assert.doesNotMatch(pattern.replace(/\[[^\]]*\]/g, ""), /[$^]/, pattern);
-  const checks = programs.filter((program) => program.includes("crm:")).map((program) => program.match(/^def hex: .*?def identity: [^;]*;/)?.[0]);
-  assert.equal(checks.length, 7);
-  assert.equal(new Set(checks).size, 1, "a step reads a CRM ID in its own way");
-  assert.ok(checks[0]);
+test("the flow programs use these patterns and no others, and each check of a value is held to the whole text", () => {
+  // The flow has them as jq text, so each backslash stands twice.
+  const CRM_ID = String.raw`\\Acrm:[^:\\s]+:[^:\\s]*:[^:\\s]+\\z`;
+  const UTF8 = String.raw`\\A([^%]|%[0-7][0-9a-f]|%(c[2-9a-f]|d[0-9a-f])%[89ab][0-9a-f]|%e0%[ab][0-9a-f]%[89ab][0-9a-f]|%e[1-9a-cef](%[89ab][0-9a-f]){2}|%ed%[89][0-9a-f]%[89ab][0-9a-f]|%f0%[9ab][0-9a-f](%[89ab][0-9a-f]){2}|%f[1-3](%[89ab][0-9a-f]){3}|%f4%8[0-9a-f](%[89ab][0-9a-f]){2})*\\z`;
+  const NOT_BLANK = String.raw`\\S`;
+  // One check reads the CRM IDs in every step: the escapes of an ID and what is decoded, then the form.
+  const ID = ["(?<s>(%[0-9A-Fa-f]{2})+)", "%(..)", UTF8, CRM_ID, ":"];
+  const patterns = {};
+  for (const [id, step] of Object.entries(refs)) {
+    const found = Object.values(step.output_values ?? {}).flatMap((program) => [...program.matchAll(/"((?:[^"\\]|\\.)*)"/g)]
+      .filter((m) => /\b(?:test|match|capture|scan|splits?|g?sub)\($/.test(program.slice(0, m.index))).map((m) => m[1]));
+    if (found.length > 0) patterns[id] = [...new Set(found)].sort();
+  }
+  assert.deepEqual(patterns, {
+    contact_record: [...ID, NOT_BLANK, String.raw`\\A\\s+|\\s+\\z`, String.raw`\\A(https?://)?([a-z]{2,3}\\.)?linkedin\\.com/in/(?<name>[^/?#]+)`].sort(),
+    review_answer_check: [...ID, NOT_BLANK, String.raw`\\A\\S+\\z`].sort(),
+    contact_pointers: [...ID].sort(),
+  });
+});
+
+test("each flow that a map step runs has one call, and these connections and no others", () => {
+  const wires = (flow) => [
+    flow.control_flow_connections.map((e) => `${e.from_node.$component_ref} > ${e.to_node.$component_ref}`),
+    flow.data_flow_connections.map((e) => `${e.source_node.$component_ref}.${e.source_output} > ${e.destination_node.$component_ref}.${e.destination_input}`),
+  ];
+  const maps = Object.values(refs).filter((step) => step.component_type === "MapNode");
+  assert.deepEqual(maps.map((step) => [step.id, step.subflow.$component_ref]).sort(),
+    [["keep_original", "keep_one_original"], ["save_contact_pointers", "save_one_contact"]]);
+  for (const [name, start, call, end, control, data] of [
+    ["save_one_contact", "one_contact_start", "save_contact_pointer", "one_contact_end",
+      ["one_contact_start > save_contact_pointer", "save_contact_pointer > one_contact_end"],
+      ["one_contact_start.contact > save_contact_pointer.contact", "one_contact_start.agent_run_id > save_contact_pointer.agent_run_id", "save_contact_pointer.objectId > one_contact_end.objectId"]],
+    ["keep_one_original", "original_start", "insert_original", "original_end",
+      ["original_start > insert_original", "insert_original > original_end"],
+      ["original_start.row > insert_original.row", "original_start.agent_run_id > insert_original.agent_run_id"]],
+  ]) {
+    const each = refs[name];
+    assert.equal(each.start_node.$component_ref, start);
+    assert.deepEqual(each.nodes.map((n) => n.$component_ref), [start, call, end]);
+    assert.deepEqual(Object.entries(each.$referenced_components).map(([id, step]) => [id, step.component_type]),
+      [[start, "StartNode"], [call, "ApiNode"], [end, "EndNode"]]);
+    assert.deepEqual(wires(each), [control, data]);
+  }
 });

@@ -1,8 +1,10 @@
-// Runs the shipped flow as the flow runtime does. Each step gets only the inputs
-// it declares, the last step that ran gives an input its value, and only declared
-// outputs go on. `call(id, given, body)` plays a step that asks the host or a
-// person; it throws when the call fails. A MapNode tries a failing call three
-// times and stops the run at the first item that never succeeds.
+// Follows the shipped flow, connection by connection, and each flow that a
+// MapNode runs in the same way. A step gets only the inputs it declares, the last
+// step that ran gives an input its value, and only declared outputs go on.
+// `call(id, body)` plays a step that asks the host, a model or a person. It gets
+// what the step sends and nothing else: the rendered `data` of an ApiNode, the
+// inputs of an InputMessageNode. It throws when the call fails, and that stops the
+// run. Not played: the retries of the runtime, a model and the checks of the host.
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 
@@ -35,66 +37,92 @@ function declared(id, fields, given) {
   }));
 }
 
-function runMap(node, given, call) {
-  const subflow = refs[node.subflow.$component_ref].$referenced_components;
-  const [step] = Object.values(subflow).filter((c) => c.component_type === "ApiNode");
-  const list = Object.keys(given).find((key) => Array.isArray(given[key]));
-  if (!list) throw new Error(`${node.id} got no list`);
-  for (const item of given[list]) {
-    const scope = Object.fromEntries(Object.entries(given).map(([k, v]) => [k.replace("iterated_", ""), k === list ? item : v]));
-    for (let tries = 1; ; tries += 1) {
-      try {
-        call(step.id, scope, render(step.data, scope));
-        break;
-      } catch (error) {
-        if (tries === 3) throw error;
-      }
-    }
-  }
-}
-
-export function runFlow(inputs, call) {
+/** One flow with its own steps and connections. `log` keeps the steps that ran and the inputs they got. */
+function follow(part, inputs, call, log) {
+  const steps = part.$referenced_components;
+  const listed = new Set(part.nodes.map((n) => n.$component_ref));
   const arrived = {};
-  const seen = {};
-  const trace = [];
   const pass = (id, values) => {
-    for (const e of flow.data_flow_connections) {
+    for (const e of part.data_flow_connections) {
       if (e.source_node.$component_ref !== id || values[e.source_output] === undefined) continue;
       (arrived[e.destination_node.$component_ref] ??= {})[e.destination_input] = values[e.source_output];
     }
   };
-  let at = flow.start_node.$component_ref;
+  let at = part.start_node.$component_ref;
+  for (;;) {
+    log.trace.push(at);
+    if (!listed.has(at)) throw new Error(`${at} is no step of its flow`);
+    const node = steps[at];
+    const kind = node.component_type;
+    const got = arrived[at] ?? {};
+    if (kind === "EndNode") return declared(at, node.outputs, got);
+    const given = kind === "StartNode" ? declared(at, node.inputs, inputs) : kind === "MapNode" ? got : declared(at, node.inputs, got);
+    log.seen[at] = given;
+    let branch;
+    if (kind === "StartNode") pass(at, given);
+    else if (kind === "PluginTemplateNode") pass(at, { output: render(node.template, given) });
+    else if (kind === "PluginExtractNode") {
+      pass(at, Object.fromEntries(node.outputs.map(({ title }) => [title, jq(node.output_values[title], given.text)])));
+    } else if (kind === "BranchingNode") branch = node.mapping[Object.values(given)[0]] ?? "default";
+    else if (kind === "MapNode") {
+      const each = steps[node.subflow.$component_ref];
+      const lists = each.inputs.filter((i) => i.type !== "array" && Array.isArray(given[`iterated_${i.title}`]));
+      if (lists.length !== 1) throw new Error(`${at} got ${lists.length} lists`);
+      for (const item of given[`iterated_${lists[0].title}`]) {
+        const own = Object.fromEntries(each.inputs.map((i) => [i.title, i === lists[0] ? item : given[`iterated_${i.title}`]]));
+        follow(each, own, call, { trace: [], seen: {} });
+      }
+    } else if (kind === "ApiNode") pass(at, declared(at, node.outputs, call(at, render(node.data, given)) ?? {}));
+    else if (kind === "InputMessageNode") pass(at, declared(at, node.outputs, call(at, given)));
+    else if (kind !== "OutputMessageNode") throw new Error(`${kind} is unknown`);
+    const next = part.control_flow_connections.filter((e) => e.from_node.$component_ref === at && (!branch || e.from_branch === branch));
+    if (next.length !== 1) throw new Error(`${at} has ${next.length} ways on`);
+    at = next[0].to_node.$component_ref;
+  }
+}
+
+export function runFlow(inputs, call) {
+  const log = { trace: [], seen: {} };
   try {
-    for (;;) {
-      trace.push(at);
-      const node = refs[at];
-      const kind = node.component_type;
-      if (kind === "EndNode") return { state: "completed", trace, seen, outputs: declared(at, node.outputs, arrived[at] ?? {}) };
-      const given = kind === "StartNode" ? declared(at, node.inputs, inputs)
-        : kind === "MapNode" ? arrived[at] ?? {} : declared(at, node.inputs, arrived[at] ?? {});
-      seen[at] = given;
-      let branch;
-      if (kind === "StartNode") pass(at, given);
-      else if (kind === "PluginTemplateNode") pass(at, { output: render(node.template, given) });
-      else if (kind === "PluginExtractNode") {
-        pass(at, Object.fromEntries(node.outputs.map(({ title }) => [title, jq(node.output_values[title], given.text)])));
-      } else if (kind === "BranchingNode") branch = node.mapping[Object.values(given)[0]] ?? "default";
-      else if (kind === "MapNode") runMap(node, given, call);
-      else if (kind === "ApiNode" || kind === "InputMessageNode") {
-        pass(at, declared(at, node.outputs, call(at, given, render(node.data, given)) ?? {}));
-      } else if (kind !== "OutputMessageNode") throw new Error(`${kind} is unknown`);
-      const next = flow.control_flow_connections.filter((e) => e.from_node.$component_ref === at && (!branch || e.from_branch === branch));
-      if (next.length !== 1) throw new Error(`${at} has ${next.length} ways on`);
-      at = next[0].to_node.$component_ref;
-    }
+    return { state: "completed", ...log, outputs: follow(flow, inputs, call, log) };
   } catch (error) {
-    return { state: "failed", at, trace, seen, why: error.message };
+    return { state: "failed", ...log, at: log.trace.at(-1), why: error.message };
   }
 }
 
 /** The answer of a person who approves every target of the review. */
 export const approval = (reviewTargets) =>
   JSON.stringify({ approved: true, review: { decision: "approved", envelopeVersion: 1, targets: JSON.parse(reviewTargets) } });
+
+/** The items of a made-up host. The review gives each item a new version, as a person's change does; only that one is released. */
+export function madeUpItems() {
+  const versions = new Map();
+  const key = ({ artifactId, representationRevisionId }) => `${artifactId} ${representationRevisionId}`;
+  let filed = 0;
+  const released = new Set();
+  return {
+    file(content) {
+      const pin = { artifactId: `item-${filed}`, representationRevisionId: `filed-${filed++}` };
+      versions.set(key(pin), content);
+      return pin;
+    },
+    approve(reviewTargets) {
+      const targets = JSON.parse(reviewTargets).map((pin) => {
+        const next = { ...pin, representationRevisionId: `approved-${pin.artifactId}` };
+        versions.set(key(next), versions.get(key(pin)));
+        released.add(key(next));
+        return next;
+      });
+      return approval(JSON.stringify(targets));
+    },
+    has: (pin) => versions.has(key(pin)),
+    /** The text of a released version, as the host fills it into the write. */
+    read(pin) {
+      if (!released.has(key(pin))) throw new Error(`${key(pin)} was not released`);
+      return versions.get(key(pin));
+    },
+  };
+}
 
 /** The host's pointer rows: one per type, CRM, workspace and external id, as the host's identity rule has it. */
 export function pointerStore() {
