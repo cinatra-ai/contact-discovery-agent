@@ -387,7 +387,7 @@
       "input_mapping": {},
       "output_mapping": {},
       "output_values": {
-        "rows": ".originals as $originals | [.artifacts[] | . as $item | [$originals[] | select(.place == $item.place)] | if length == 1 then {artifactId: $item.artifactId, representationRevisionId: $item.representationRevisionId, sourceProvider: .[0].sourceProvider, original: .[0].original} else error(\"an item has no original of its own\") end]"
+        "rows": ".originals as $originals | if ([.artifacts[].place] | sort) != ([$originals[].place] | sort) then error(\"an item has no original of its own\") else . end | [.artifacts[] | . as $item | [$originals[] | select(.place == $item.place)] | if length == 1 then {artifactId: $item.artifactId, representationRevisionId: $item.representationRevisionId, sourceProvider: .[0].sourceProvider, original: .[0].original} else error(\"an item has no original of its own\") end]"
       },
       "llm_config": null,
       "retry": false,

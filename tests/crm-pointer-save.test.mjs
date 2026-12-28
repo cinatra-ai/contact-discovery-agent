@@ -99,6 +99,7 @@ test("an answer without a whole scoped ID stops the step", () => {
   const ids = [
     ...broken.flatMap((part) => [`crm:hub:team:${part}`, `crm:hub:${part}:42`, `crm:${part}:team:42`]),
     "", " ", "42", "crm:hub:42", "crm::team:42", "crm:hub:team:4:2", "xcrm:hub:team:42",
+    "crm:hub:team:4 2", "crm:hub:te am:42", "crm:h ub:team:42", "crm:hub:team:4\t2",
     "crm:hub:team:42\n", "crm:hub:team:42\nx", "\ncrm:hub:team:42", "x\ncrm:hub:team:42",
   ];
   for (const id of ids) stops([contact("crm:hub:team:1"), contact(id, "Bo")], 2, NO_ID);

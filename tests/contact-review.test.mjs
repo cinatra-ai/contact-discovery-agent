@@ -80,8 +80,14 @@ test("each contact has its own record and original, up to the requested limit or
   const { rows } = extract(steps.original_rows, { artifacts, originals: [...records.originals].reverse() });
   const shuffled = extract(steps.original_rows, { artifacts: [...artifacts].reverse(), originals: records.originals });
   assert.deepEqual(shuffled.rows.reverse(), rows);
-  for (const originals of [records.originals.slice(1), [...records.originals, records.originals[0]]]) {
-    assert.throws(() => extract(steps.original_rows, { artifacts, originals }), (error) => /an item has no original of its own/.test(error.stderr));
+  // Each item has one original and each original one item. Otherwise the step stops, before any original is kept.
+  const samePlace = artifacts.map((item, i) => (i === 1 ? { ...item, place: artifacts[0].place } : item));
+  for (const [items, originals] of [
+    [artifacts, records.originals.slice(1)], [artifacts, [...records.originals, records.originals[0]]],
+    [samePlace, records.originals], [samePlace, records.originals.filter((o) => o.place !== artifacts[1].place)], [artifacts.slice(1), records.originals],
+    [samePlace, records.originals.map((o) => (o.place === artifacts[1].place ? { ...o, place: artifacts[0].place } : o))],
+  ]) {
+    assert.throws(() => extract(steps.original_rows, { artifacts: items, originals }), (error) => /an item has no original of its own/.test(error.stderr));
   }
   for (const [i, member] of members.entries()) {
     assert.deepEqual(JSON.parse(member.content), {

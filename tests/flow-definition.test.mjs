@@ -298,6 +298,10 @@ test("the flow programs use these patterns and no others, and each check of a va
     "review_answer_check.verdict": review, "review_answer_check.targets": review,
     "contact_pointers.contactIds": ID, "contact_pointers.crmContacts": ID,
   });
+  // The pattern WHOLE_ID names the form of an ID. This is the form itself, the same in both programs.
+  for (const [title, program] of Object.entries(refs.contact_pointers.output_values)) {
+    assert.deepEqual(program.match(/def crmForm:[^;]*;/g), [`def crmForm: "${ID_INSIDE}";`], title);
+  }
 });
 
 test("the programs of one step check their input in the same words and differ only in what they give", () => {
