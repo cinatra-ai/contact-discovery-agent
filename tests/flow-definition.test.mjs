@@ -20,7 +20,7 @@ const dataWires = oas.data_flow_connections
   .map((c) => `${c.source_node.$component_ref}.${c.source_output} > ${c.destination_node.$component_ref}.${c.destination_input}`)
   .sort();
 const controlWires = oas.control_flow_connections
-  .map((c) => `${c.from_node.$component_ref} > ${c.to_node.$component_ref}`)
+  .map((c) => `${c.from_node.$component_ref}${c.from_branch ? `[${c.from_branch}]` : ""} > ${c.to_node.$component_ref}`)
   .sort();
 
 // Every call to the application's model bridge, also inside a flow that another step runs.
@@ -148,25 +148,74 @@ test("the contact ids the run ends on are strings", () => {
   assert.equal(contactIds.json_schema.items.type, "string");
 });
 
-test("search, filing, review and release are separate steps", () => {
-  for (const wire of [
-    "start > discover", "discover > record_input", "record_input > contact_record",
-    "contact_record > contact_branch", "file_contact > review_target",
-    "review_target > original_rows", "original_rows > keep_original", "keep_original > review_contact",
-    "review_contact > review_answer_wrap", "review_answer_wrap > review_answer_check",
-    "review_answer_check > review_answer_branch", "refuse_review > review_not_approved",
-    "review_not_approved > end", "no_contact > end", "release_targets > write_contact",
-    "write_contact > save_contact_pointers", "save_contact_pointers > result_wrap", "result_wrap > result",
-    "result > discovery_summary", "discovery_summary > end",
-  ]) assert.ok(controlWires.includes(wire), wire);
-  for (const wire of [
-    "discover.result > record_input.result", "start.maxContacts > record_input.maxContacts",
-    "contact_record.content > file_contact.content", "file_contact.reviewTargets > review_contact.reviewTargets",
-    "file_contact.artifacts > review_answer_wrap.artifacts", "review_contact.reviewDecision > review_answer_wrap.reviewDecision",
-    "review_answer_check.targets > release_targets.text", "start.accountId > record_input.accountId",
-    "release_targets.targets > write_contact.targets", "release_targets.contacts > write_contact.contacts",
-    "release_targets.wasMerged > discovery_summary.wasMerged", "write_contact.contactIds > result_wrap.contactIds",
-    "write_contact.failures > result_wrap.failures", "discover.apolloHitCount > end.apolloHitCount", "discover.webFallbackUsed > end.webFallbackUsed",
-    "result.contactIds > end.contactIds", "result.failures > end.failures",
-  ]) assert.ok(dataWires.includes(wire), wire);
+test("the flow has these connections and no others", () => {
+  assert.deepEqual(controlWires, [
+    "contact_branch[default] > no_contact",
+    "contact_branch[found] > file_contact",
+    "contact_record > contact_branch",
+    "discover > record_input",
+    "discovery_summary > end",
+    "file_contact > review_target",
+    "keep_original > review_contact",
+    "no_contact > end",
+    "original_rows > keep_original",
+    "record_input > contact_record",
+    "refuse_review > review_not_approved",
+    "release_targets > write_contact",
+    "result > discovery_summary",
+    "result_wrap > result",
+    "review_answer_branch[approved] > release_targets",
+    "review_answer_branch[default] > refuse_review",
+    "review_answer_check > review_answer_branch",
+    "review_answer_wrap > review_answer_check",
+    "review_contact > review_answer_wrap",
+    "review_not_approved > end",
+    "review_target > original_rows",
+    "save_contact_pointers > result_wrap",
+    "start > discover",
+    "write_contact > save_contact_pointers",
+  ]);
+  assert.deepEqual(dataWires, [
+    "contact_record.content > file_contact.content",
+    "contact_record.originals > review_target.originals",
+    "contact_record.verdict > contact_branch.verdict",
+    "discover.apolloHitCount > end.apolloHitCount",
+    "discover.failures > end.failures",
+    "discover.failures > result_wrap.searchFailures",
+    "discover.result > record_input.result",
+    "discover.webFallbackUsed > end.webFallbackUsed",
+    "file_contact.artifacts > review_answer_wrap.artifacts",
+    "file_contact.artifacts > review_target.artifacts",
+    "file_contact.reviewTargets > review_contact.reviewTargets",
+    "original_rows.rows > keep_original.iterated_row",
+    "record_input.output > contact_record.text",
+    "release_targets.contacts > write_contact.contacts",
+    "release_targets.expected > discovery_summary.expected",
+    "release_targets.targets > write_contact.targets",
+    "release_targets.wasMerged > discovery_summary.wasMerged",
+    "result.contactIds > discovery_summary.contactIds",
+    "result.contactIds > end.contactIds",
+    "result.failures > end.failures",
+    "result_wrap.output > result.text",
+    "review_answer_check.targets > release_targets.text",
+    "review_answer_check.verdict > review_answer_branch.verdict",
+    "review_answer_wrap.output > review_answer_check.text",
+    "review_contact.reviewDecision > review_answer_wrap.reviewDecision",
+    "review_target.output > original_rows.text",
+    "start.accountId > discover.accountId",
+    "start.accountId > record_input.accountId",
+    "start.apolloFirst > discover.apolloFirst",
+    "start.cinatra_run_id > discover.agent_run_id",
+    "start.cinatra_run_id > file_contact.cinatra_run_id",
+    "start.cinatra_run_id > keep_original.iterated_agent_run_id",
+    "start.cinatra_run_id > refuse_review.cinatra_run_id",
+    "start.cinatra_run_id > save_contact_pointers.iterated_agent_run_id",
+    "start.cinatra_run_id > write_contact.agent_run_id",
+    "start.maxContacts > discover.maxContacts",
+    "start.maxContacts > record_input.maxContacts",
+    "start.titlePatterns > discover.titlePatterns",
+    "write_contact.contactIds > result_wrap.contactIds",
+    "write_contact.crmContacts > save_contact_pointers.iterated_contact",
+    "write_contact.failures > result_wrap.failures",
+  ]);
 });

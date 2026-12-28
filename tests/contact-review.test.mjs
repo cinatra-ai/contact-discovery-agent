@@ -112,6 +112,17 @@ test("one review must approve the complete set of distinct filed items", () => {
   }
 });
 
+test("a contact from Apollo or the web whose row holds a CRM ID is not filed", () => {
+  const id = "crm:p:w:7";
+  for (const sourceProvider of ["apollo", "web"]) {
+    for (const original of [{ id }, { person: { ids: [id] } }]) {
+      const records = prepare([{ ...person(1), sourceProvider, original }, person(2)]);
+      assert.deepEqual(JSON.parse(records.content).map((m) => m.title), ["Person 2"]);
+      assert.equal(records.originals.length, 1);
+    }
+  }
+});
+
 test("one card pairs each approved revision with its contact even when review reverses the order", () => {
   const approved = check(answer({ targets: [...targets].reverse() }));
   assert.equal(next("review_answer_branch", approved.verdict), "release_targets");

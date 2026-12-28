@@ -22,7 +22,15 @@ test("each ending uses a plain sentence", () => {
   assert.equal(refs.refuse_review.data.tool, "run_refuse");
   assert.equal(refs.review_not_approved.message, refs.refuse_review.data.input.sentence);
   assert.equal(refs.review_not_approved.message, "The review did not approve a contact revision, so nothing was written to the CRM.");
-  assert.match(refs.discovery_summary.message, /contactIds \| length != expected %}The CRM did not confirm the write\./);
+  // Nothing confirmed, then some of the contacts, then all of them.
+  const message = outsideComment(refs.discovery_summary.message);
+  assert.ok(message.startsWith("{% if contactIds | length == 0 or contactIds | length > expected %}The CRM did not confirm the write.{% elif contactIds | length < expected %}"));
+  const partial = message.split("{% elif contactIds | length < expected %}")[1].split("{% elif contactIds | length > 1 %}")[0];
+  assert.equal(
+    partial,
+    "{% if contactIds | length == 1 %}1 contact was saved.{% else %}{{ contactIds | length }} contacts were saved.{% endif %} " +
+      "{% if expected - (contactIds | length) == 1 %}1 was not saved.{% else %}{{ expected - (contactIds | length) }} were not saved.{% endif %}",
+  );
   assert.match(refs.discovery_summary.message, /contacts were found and saved to the CRM\./);
 });
 
@@ -83,6 +91,25 @@ test("every required step input has a source on every path that reaches it", () 
     [],
     "the runtime refuses to mount a flow whose step requires an input the StartStep does not carry: " + found.join(", "),
   );
+});
+
+test("the run ends with the search failures on every path, and with the write failures too after a write", () => {
+  /** The steps of each path from the start to the end, with the last one that gives the end its failures. */
+  const given = {};
+  const sources = (oas.data_flow_connections ?? [])
+    .filter((e) => e.destination_node.$component_ref === "end" && e.destination_input === "failures")
+    .map((e) => `${e.source_node.$component_ref}.${e.source_output}`);
+  const walk = (id, last, path) => {
+    const own = sources.find((s) => s.startsWith(`${id}.`));
+    if (id === "end") given[path.at(-1)] = last;
+    else for (const { to } of controlEdges.filter((e) => e.from === id)) walk(to, own ?? last, [...path, id]);
+  };
+  walk(oas.start_node.$component_ref, undefined, []);
+  assert.deepEqual(given, {
+    no_contact: "discover.failures",
+    review_not_approved: "discover.failures",
+    discovery_summary: "result.failures",
+  });
 });
 
 // ---------------------------------------------------------------------------
