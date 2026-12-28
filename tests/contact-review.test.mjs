@@ -81,8 +81,13 @@ test("each contact has its own record and original, up to the requested limit or
   const shuffled = extract(steps.original_rows, { artifacts: [...artifacts].reverse(), originals: records.originals });
   assert.deepEqual(shuffled.rows.reverse(), rows);
   // Each item has one original and each original one item. Otherwise the step stops, before any original is kept.
+  // The same holds for two items with one ID, and for an ID or a version of another form.
+  const changed = (change) => artifacts.map((item, i) => (i === 1 ? { ...item, ...change } : item));
   const samePlace = artifacts.map((item, i) => (i === 1 ? { ...item, place: artifacts[0].place } : item));
   for (const [items, originals] of [
+    [changed({ artifactId: artifacts[0].artifactId, representationRevisionId: artifacts[0].representationRevisionId }), records.originals],
+    [changed({ artifactId: artifacts[0].artifactId }), records.originals],
+    ...["", " ", "item 1", "item-1\n", 1, null].flatMap((bad) => [[changed({ artifactId: bad }), records.originals], [changed({ representationRevisionId: bad }), records.originals]]),
     [artifacts, records.originals.slice(1)], [artifacts, [...records.originals, records.originals[0]]],
     [samePlace, records.originals], [samePlace, records.originals.filter((o) => o.place !== artifacts[1].place)], [artifacts.slice(1), records.originals],
     [samePlace, records.originals.map((o) => (o.place === artifacts[1].place ? { ...o, place: artifacts[0].place } : o))],

@@ -295,6 +295,7 @@ test("the flow programs use these patterns and no others, and each check of a va
   assert.deepEqual(patterns, {
     "contact_record.verdict": search, "contact_record.content": search, "contact_record.originals": search,
     "contact_record.failures": search, "contact_record.webFallbackUsed": search,
+    "original_rows.rows": [String.raw`\\A\\S+\\z`],
     "review_answer_check.verdict": review, "review_answer_check.targets": review,
     "contact_pointers.contactIds": ID, "contact_pointers.crmContacts": ID,
   });
@@ -302,6 +303,14 @@ test("the flow programs use these patterns and no others, and each check of a va
   for (const [title, program] of Object.entries(refs.contact_pointers.output_values)) {
     assert.deepEqual(program.match(/def crmForm:[^;]*;/g), [`def crmForm: "${ID_INSIDE}";`], title);
   }
+});
+
+test("only the people from Apollo who are kept count as hits, so the web search is not skipped for people who are left out", () => {
+  const { system } = refs.discover.data;
+  const at = (text) => { assert.equal(system.split(text).length, 2, text); return system.indexOf(text); };
+  const count = at("apolloHitCount is the number of people from Apollo who are not left out by the rules below.");
+  assert.ok(count < at("When it is zero, also because Apollo was not searched, set webFallbackUsed and use web_search"));
+  assert.ok(count < at("Leave a person out who has neither an email nor a LinkedIn profile URL"));
 });
 
 test("the programs of one step check their input in the same words and differ only in what they give", () => {
