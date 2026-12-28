@@ -17,29 +17,85 @@ const controlEdges = (oas.control_flow_connections ?? []).map((e) => ({
 }));
 const outsideComment = (message) => String(message ?? "").replace(/\{#[\s\S]*?#\}/g, "");
 
+const FAILURE_CODES = ["account_not_found", "no_dedup_key", "no_org_match", "no_web_result", "not_connected"];
+
+// One sentence for each problem, the same after an empty search and after a write that saved nothing.
+const REASONS =
+  "{% for f in failures %}" +
+  "{% if f.error == 'not_connected' %} Apollo is not connected, so only the web was searched." +
+  "{% elif f.error == 'no_org_match' %} Apollo found no company of this name." +
+  "{% elif f.error == 'no_web_result' %} A web search found no profile for the job title {{ f.name }}." +
+  "{% elif f.error == 'no_dedup_key' %} {{ f.name }} was found but has no email address or profile link to save." +
+  "{% else %} A search or a save for {{ f.name }} did not succeed.{% endif %}" +
+  "{% endfor %}";
+
+const NO_CONTACT =
+  "{# pyagentspec-input-hint (do not remove): {{ failures }} #}" +
+  "{% if failures and failures[0].error == 'account_not_found' %}" +
+  "No contacts were searched for: the company could not be found in the CRM." +
+  "{% elif failures %}No contacts were saved for this company." + REASONS +
+  "{% else %}No contacts were found for this company for the job titles you set.{% endif %}";
+
+const SUMMARY =
+  "{# pyagentspec-input-hint (do not remove): {{ contactIds }} {{ failures }} {{ webFallbackUsed }} {{ wasMerged }} {{ expected }} {{ searchFailures }} #}" +
+  "{% if contactIds %}" +
+  "{% if contactIds | length == 1 %}One contact was found and saved to the CRM" +
+  "{% else %}{{ contactIds | length }} contacts were found and saved to the CRM{% endif %}" +
+  "{% if webFallbackUsed %} from a web search{% else %} from Apollo{% endif %}." +
+  "{% if contactIds | length < expected %}" +
+  "{% if expected - (contactIds | length) == 1 %} 1 was not saved.{% else %} {{ expected - (contactIds | length) }} were not saved.{% endif %}" +
+  "{% elif contactIds | length == 1 %}" +
+  "{% if wasMerged %} The contact was already in the CRM, so its existing contact record was used." +
+  "{% else %} The contact was not in the CRM yet, so a new contact record was created for it.{% endif %}{% endif %}" +
+  "{% if searchFailures %} {{ searchFailures | length }} other people or searches could not be used; they are listed with the run.{% endif %}" +
+  "{% else %}No contacts were saved for this company. The CRM did not confirm the write." + REASONS + "{% endif %}";
+
+const failures = (title) => ({
+  title,
+  type: "array",
+  json_schema: {
+    items: {
+      type: "object",
+      properties: { name: { type: "string" }, error: { type: "string" } },
+      required: ["name", "error"],
+    },
+  },
+  default: [],
+});
+
 test("each of the three endings is a message to the person", () => {
   assert.deepEqual(nodesOfType("OutputMessageNode").map((node) => node.id).sort(), ["discovery_summary", "no_contact", "review_not_approved"]);
-  assert.deepEqual(refs.discovery_summary.inputs, [{"title": "contactIds", "type": "array", "json_schema": {"items": {"type": "string"}}}, {"title": "wasMerged", "type": "boolean"}, {"title": "expected", "type": "integer"}]);
   assert.equal(refs.discovery_summary.metadata.cinatra.purpose, "plain-language-contact-discovery-ending");
-  assert.ok(refs.discovery_summary.message.startsWith("{# pyagentspec-input-hint: {{ contactIds }} {{ wasMerged }} {{ expected }} #}{% if "));
+  assert.deepEqual(refs.no_contact.inputs, [failures("failures")]);
+  assert.deepEqual(refs.discovery_summary.inputs, [
+    { title: "contactIds", type: "array", json_schema: { items: { type: "string" } }, default: [] },
+    failures("failures"),
+    { title: "webFallbackUsed", type: "boolean", default: false },
+    { title: "wasMerged", type: "boolean" },
+    { title: "expected", type: "integer" },
+    failures("searchFailures"),
+  ]);
 });
 
 test("each ending uses a plain sentence", () => {
-  assert.equal(refs.no_contact.message, "No contact was found.");
+  assert.equal(refs.no_contact.message, NO_CONTACT);
+  assert.equal(refs.discovery_summary.message, SUMMARY);
   assert.equal(refs.refuse_review.data.tool, "run_refuse");
   assert.equal(refs.refuse_review.data.agent_run_id, "{{ cinatra_run_id }}");
   assert.equal(refs.review_not_approved.message, refs.refuse_review.data.input.sentence);
   assert.equal(refs.review_not_approved.message, "The review did not approve a contact revision, so nothing was written to the CRM.");
-  assert.equal(
-    outsideComment(refs.discovery_summary.message),
-    "{% if contactIds | length == 0 %}The CRM did not confirm the write." +
-      "{% elif contactIds | length < expected %}" +
-      "{% if contactIds | length == 1 %}1 contact was saved.{% else %}{{ contactIds | length }} contacts were saved.{% endif %} " +
-      "{% if expected - (contactIds | length) == 1 %}1 was not saved.{% else %}{{ expected - (contactIds | length) }} were not saved.{% endif %}" +
-      "{% elif contactIds | length > 1 %}{{ contactIds | length }} contacts were found and saved to the CRM." +
-      "{% elif wasMerged %}The contact was already in the CRM, so its existing contact record was used." +
-      "{% else %}The contact was not in the CRM yet, so a new contact record was created for it.{% endif %}",
-  );
+});
+
+test("every failure code the search step names reaches a plain sentence", () => {
+  const named = new Set([...refs.discover.data.system.matchAll(/\berror:\s*"([a-z_]+)"/g)].map((m) => m[1]));
+  assert.deepEqual([...named].sort(), FAILURE_CODES);
+  const spoken = new Set([...outsideComment(refs.no_contact.message).matchAll(/\.error == '([a-z_]+)'/g)].map((m) => m[1]));
+  assert.deepEqual([...spoken].sort(), FAILURE_CODES);
+  for (const { message } of [refs.no_contact, refs.discovery_summary]) {
+    const rendered = outsideComment(message);
+    assert.match(rendered, /\{% else %\}[^{]*\{\{ f\.name \}\}[^{]*\{% endif %\}\{% endfor %\}/);
+    assert.doesNotMatch(rendered, /\{\{\s*(f\.error|failures|searchFailures|contactIds)\s*\}\}/);
+  }
 });
 
 function consumedInputs(node) {

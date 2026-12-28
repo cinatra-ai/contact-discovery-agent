@@ -72,7 +72,7 @@ test("the definition is an Agent Spec 26.1.0 flow that names this package", () =
 });
 
 test("the flow asks for this model and nothing else", () => {
-  assert.deepEqual(cinatra.llm, { preferredProvider: "openai", preferredModel: "gpt-5.5" });
+  assert.deepEqual(cinatra.llm, { preferredProvider: "openai" });
 });
 
 test("the flow declares no toolboxes", () => {
@@ -185,9 +185,12 @@ test("the flow has these connections and no others", () => {
     "contact_record.verdict > contact_branch.verdict",
     "contact_written.output > contact_pointers.text",
     "discover.apolloHitCount > end.apolloHitCount",
+    "discover.failures > discovery_summary.searchFailures",
     "discover.failures > end.failures",
+    "discover.failures > no_contact.failures",
     "discover.failures > result_wrap.searchFailures",
     "discover.result > record_input.result",
+    "discover.webFallbackUsed > discovery_summary.webFallbackUsed",
     "discover.webFallbackUsed > end.webFallbackUsed",
     "file_contact.artifacts > result_wrap.artifacts",
     "file_contact.artifacts > review_answer_wrap.artifacts",
@@ -202,6 +205,7 @@ test("the flow has these connections and no others", () => {
     "release_targets.wasMerged > discovery_summary.wasMerged",
     "result.contactIds > discovery_summary.contactIds",
     "result.contactIds > end.contactIds",
+    "result.failures > discovery_summary.failures",
     "result.failures > end.failures",
     "result_wrap.output > result.text",
     "review_answer_check.targets > release_targets.text",
