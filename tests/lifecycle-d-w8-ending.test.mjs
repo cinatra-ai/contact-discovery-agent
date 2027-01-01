@@ -9,8 +9,7 @@
 // The account step answers in the flow's declared shape, because the runtime
 // asks every bridge step for exactly its declared outputs.
 //
-// (20) The failures list is left to the default road with nothing declared:
-// no produces entry, no binding and no artifact dependency.
+// (20) The failures list is left to the default road: no end output is bound.
 //
 // The last two arms re-state the runtime loader's two mount rules over this
 // flow, as cinatra-ai/email-recipient-selection-agent holds them in its own
@@ -27,7 +26,6 @@ import path from "node:path";
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const read = (rel) => JSON.parse(readFileSync(path.join(root, rel), "utf8"));
 const oas = read("cinatra/oas.json");
-const pkg = read("package.json");
 
 const refs = oas.$referenced_components;
 const nodesOfType = (type) => Object.values(refs).filter((n) => n.component_type === type);
@@ -83,8 +81,8 @@ test("(19) the run ends in plain language, never in the envelope", () => {
   assert.ok(summary, "the run has no closing statement");
   assert.equal(summary.component_type, "OutputMessageNode");
   assert.ok(oas.nodes.some((n) => n.$component_ref === "discovery_summary"), "the closing statement is not a step of the flow");
-  assert.ok(hasEdge("discover", "save_contact_pointers"), "the discovery step does not pass the pointer save");
-  assert.ok(hasEdge("save_contact_pointers", "discovery_summary"), "the pointer save does not pass the closing statement");
+  assert.ok(controlEdges.some((e) => e.from === "contact_branch" && e.branch === "default" && e.to === "discovery_summary"), "a search without a person does not pass the closing statement");
+  assert.ok(hasEdge("all_failures", "discovery_summary"), "a run that wrote does not pass the closing statement");
   assert.ok(hasEdge("discovery_summary", "end"), "the closing statement does not lead to the end");
   assert.ok(!hasEdge("discover", "end"), "the run still jumps straight to its end");
   assert.deepEqual(
@@ -109,12 +107,10 @@ test("(19) an empty, failed or found run ends in plain language", () => {
     { title: "failures", type: "array", json_schema: FAILURES_SCHEMA, default: [] },
     { title: "webFallbackUsed", type: "boolean", default: false },
   ]);
-  for (const input of ["contactIds", "failures", "webFallbackUsed"]) {
-    assert.equal(
-      countDataEdges(`discover.${input}`, `discovery_summary.${input}`),
-      1,
-      `the closing statement's ${input} is not fed exactly once by the discovery step`,
-    );
+  // A run that wrote also gives the failures of its writes: the later value counts.
+  for (const from of ["write_contact.contactIds", "discover.failures", "all_failures.failures", "discover.webFallbackUsed"]) {
+    const to = `discovery_summary.${from.split(".")[1]}`;
+    assert.equal(countDataEdges(from, to), 1, `${from} does not feed ${to} exactly once`);
   }
 });
 
@@ -158,22 +154,15 @@ test("(19) an account that cannot be found ends in the declared shape", () => {
 });
 
 // ---------------------------------------------------------------------------
-// (20) the failures list goes the default road, nothing declared
+// (20) the failures list goes the default road
 // ---------------------------------------------------------------------------
 
-test("(20) the failures list is left to the default road, nothing declared", () => {
-  assert.equal(pkg.cinatra?.produces, undefined, "the manifest declares a produces entry");
-  assert.equal(oas.metadata?.cinatra?.produces, undefined, "the flow declares a produces entry");
+test("(20) the failures list is left to the default road, not bound", () => {
   const bound = [];
   for (const end of nodesOfType("EndNode")) {
     for (const out of end.outputs ?? []) if (out?.cinatra?.artifact) bound.push(`${end.id}.${out.title}`);
   }
   assert.deepEqual(bound, [], "an end output carries an artifact block");
-  assert.deepEqual(
-    (pkg.cinatra?.dependencies ?? []).filter((d) => d.kind === "artifact"),
-    [],
-    "the manifest carries an artifact dependency",
-  );
 });
 
 // ---------------------------------------------------------------------------
