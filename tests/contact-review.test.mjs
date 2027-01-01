@@ -133,6 +133,13 @@ test("one release card stands before the write, which gets items and versions on
   assert.deepEqual(metadata.cinatra.publishRows, [{ kind: "artifacts", label: "Contacts", input: "targets" }]);
   assert.deepEqual(inputs.map((i) => i.title), ["targets", "agent_run_id"]);
   assert.deepEqual(Object.keys(inputs[0].items.properties), ["artifactId", "representationRevisionId"]);
+  // The request carries the approved versions: the value of the check, and nothing beside it.
+  assert.equal(steps.write_contact.data.user.replace(/\{#[\s\S]*?#\}/g, ""), "Released contacts: {{ targets | tojson }}");
+  assert.deepEqual(
+    flow.data_flow_connections.filter((e) => e.destination_node.$component_ref === "write_contact")
+      .map((e) => `${e.source_node.$component_ref}.${e.source_output} > ${e.destination_input}`).sort(),
+    ["review_answer_check.targets > targets", "start.cinatra_run_id > agent_run_id"],
+  );
 });
 
 test("the failures of the writes follow those of the search and name the person", () => {

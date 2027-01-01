@@ -21,9 +21,8 @@ const STEP = "write_contact";
 const AFTER = "failures_wrap";
 const SAVES = [{ mapId: "save_contact_pointers", output: "crmContacts", variable: "contact", kind: "contact" }];
 
-// The pointer the CRM connector saves today after each write (crm-connector,
-// src/mcp/module.ts and src/integration/pointer-writer-core.ts): this type and
-// exactly these three fields. The host keeps one row per type and external_id.
+// The pointer of a record: the type the CRM connector registers, and exactly
+// these three fields. The host keeps one row per type and external_id.
 const CONNECTOR_TYPE = {
   account: "@cinatra-ai/entity-accounts:account",
   contact: "@cinatra-ai/entity-contacts:contact",
@@ -192,7 +191,7 @@ for (const save of SAVES) {
     assert.equal(step.metadata?.cinatra?.requiresApproval, false);
   });
 
-  test(`each ${kind} save carries the record the CRM connector writes today, plus the run id`, () => {
+  test(`each ${kind} save carries the type, the id and the name of the record, plus the run id`, () => {
     const { step } = saveStepOf(mapId);
     const records = [
       { id: `crm-${kind}-1`, name: "Ada Example" },
@@ -225,7 +224,7 @@ const CONTACTS = [1, 2, 3].map((n) => ({ id: `crm-contact-${n}`, name: `Contact 
 /** One person found, filed and approved; the write step then answers with these contacts. */
 const answerWith = (crmContacts) => ({
   discover: { result: JSON.stringify([{ name: "Ada Example", email: "ada@example.org", source: "apollo" }]), apolloHitCount: 1, webFallbackUsed: false, failures: [] },
-  file_contact: { reviewTargets: "[]", artifacts: [{ artifactId: "item-1", representationRevisionId: "filed-1", title: "Ada Example" }] },
+  file_contact: { reviewTargets: JSON.stringify([{ artifactId: "item-1", representationRevisionId: "filed-1" }]), artifacts: [{ artifactId: "item-1", representationRevisionId: "filed-1", title: "Ada Example" }] },
   review_contact: {
     reviewDecision: JSON.stringify({
       approved: true,
